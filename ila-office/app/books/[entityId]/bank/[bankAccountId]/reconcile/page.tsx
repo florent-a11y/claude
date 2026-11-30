@@ -74,7 +74,10 @@ export default async function ReconcilePage({ params, searchParams }: { params: 
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Balance per bank statement" value={r.statementBalance === null ? "—" : money(r.statementBalance)} hint={r.statementBalanceSource === "statement" ? `from the last statement line, ${fmtDate(r.lastStatementDate)}` : r.statementBalanceSource === "manual" ? (manualRaw ? "entered manually" : "as signed off") : "no statement balance yet"} />
-        <Stat label="Balance per books" value={money(r.ledgerBalance)} hint={r.ledgerApproximate ? "≈ some entries converted from IDR" : `posted entries up to ${fmtDate(r.endDate)}`} />
+        <Stat label="Balance per books" value={money(r.ledgerBalance)} hint={r.ledgerUnknown > 0
+          ? `≈ ${r.ledgerUnknown} entr${r.ledgerUnknown === 1 ? "y is" : "ies are"} in rupiah only and not counted: set the opening balance in ${r.currency} under Edit account details`
+          : r.ledgerFrom ? `opening balance of ${fmtDate(r.ledgerFrom)} plus the entries since${r.ledgerApproximate ? " (≈ some converted from IDR)" : ""}`
+          : r.ledgerApproximate ? "≈ some entries converted from IDR" : `posted entries up to ${fmtDate(r.endDate)}`} />
         <Stat label="Outstanding items" value={r.unbookedStatement.length + r.unpresentedLedger.length} hint={`${r.unbookedStatement.length} on the statement only · ${r.unpresentedLedger.length} in the books only`} />
         <Stat label="Difference" value={r.difference === null ? "—" : money(r.difference)} tone={r.difference === null ? "" : r.balanced ? "text-green-700" : "text-red-700"} hint={r.difference === null ? "enter the statement balance" : r.balanced ? "statement and books agree" : "to explain before signing off"} />
       </div>

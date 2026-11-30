@@ -373,6 +373,8 @@ export interface BankAccount {
   openingBalance?: number;
   openingDate?: string;
   active: boolean;
+  /** Made automatically for a bank or cash account that was already in the chart of accounts (lib/bank-from-chart.ts), not typed in by hand. */
+  fromChart?: boolean;
   /** Last signed-off reconciliation: items dated on or before this day are settled. */
   reconciledThrough?: string;
   reconciliations?: BankReconciliation[];

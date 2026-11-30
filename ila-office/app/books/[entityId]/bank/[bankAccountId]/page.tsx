@@ -58,6 +58,14 @@ export default async function BankTransactions({ params, searchParams }: { param
                 : <><input value={bank.currency} disabled className="input" aria-label="Currency" /><input type="hidden" name="currency" value={bank.currency} /></>}
             </label>
             <button type="submit" className="btn-secondary">Save</button>
+            {/* A foreign-currency account whose history is in rupiah (QuickBooks) is reconciled from an opening balance in its own currency. */}
+            {bank.currency !== "IDR" && (
+              <div className="grid gap-3 md:col-span-5 md:grid-cols-[200px_240px_1fr] md:items-end">
+                <label className="block"><span className="label">Opening date</span><input name="openingDate" type="date" defaultValue={bank.openingDate} className="input" /></label>
+                <label className="block"><span className="label">Opening balance ({bank.currency})</span><input name="openingBalance" inputMode="decimal" defaultValue={bank.openingBalance ?? ""} className="input" placeholder="as on the bank statement" /></label>
+                <p className="text-xs text-ink-500">Only needed when this account's history was posted in rupiah, as a QuickBooks migration does: give the balance in {bank.currency} on the statement at the date you reconcile from. The books balance then counts from that balance.</p>
+              </div>
+            )}
           </form>
           <p className="mt-2 text-xs text-ink-500">{all.length === 0 ? "The currency is the one the bank keeps this account in (USD for a USD account). It can be corrected while no statement line is imported." : `The currency is fixed: ${all.length} statement line${all.length === 1 ? " is" : "s are"} stored in ${bank.currency}.`}</p>
         </details>

@@ -14,7 +14,7 @@
  * realised differences on later payments are measured against the latest closing rate. Receivables and payables in
  * foreign currency are not revalued here (their gain or loss is booked on receipt or payment against the document rate).
  */
-import { bankLineAmount } from "./reconciliation";
+import { booksBalance } from "./reconciliation";
 import { jl } from "./ledger";
 import { lastDayOfMonth } from "./dates";
 import { roundMoney } from "./money";
@@ -70,18 +70,14 @@ export interface Revaluation {
 
 /** Foreign and IDR balance of a bank account from the ledger up to a date. */
 export function bankBalances(bank: BankAccount, entries: JournalEntry[], endDate: string): { fc: number; approximate: boolean; idr: number } {
-  let fc = 0, idr = 0, approximate = false;
+  let idr = 0;
   for (const e of entries) {
     if (e.status !== "posted" || e.entityId !== bank.entityId || e.date > endDate) continue;
-    for (const l of e.lines) {
-      if (l.accountId !== bank.accountId) continue;
-      idr += l.debit - l.credit;
-      const a = bankLineAmount(l, bank.currency);
-      fc += a.amount;
-      approximate ||= a.approximate;
-    }
+    for (const l of e.lines) if (l.accountId === bank.accountId) idr += l.debit - l.credit;
   }
-  return { fc: roundMoney(fc, bank.currency), approximate, idr: roundMoney(idr) };
+  // The balance in the account's currency is the one the reconciliation shows (opening balance for a rupiah-only history).
+  const books = booksBalance(bank, entries, endDate);
+  return { fc: books.amount, approximate: books.approximate || books.unknown > 0, idr: roundMoney(idr) };
 }
 
 export function buildRevaluation(input: RevaluationInput): Revaluation {

@@ -14,6 +14,8 @@ import { createBankAccountAction, transferAction } from "./actions";
 import { FxRateField } from "@/components/FxRateField";
 import { CurrencyFromName } from "@/components/CurrencyFromName";
 import { MisnamedBanks } from "./MisnamedBanks";
+import { ConnectedBanks } from "./ConnectedBanks";
+import { linkChartBanks } from "@/lib/bank-accounts";
 
 export const dynamic = "force-dynamic";
 
@@ -21,10 +23,13 @@ export default async function Bank({ params, searchParams }: { params: Params; s
   const user = await requireUser();
   const { entityId } = await params;
   const sp = await searchParams;
-  await requireEntity(entityId);
+  const entity = await requireEntity(entityId);
   const [banks, accounts, entries, txs] = await Promise.all([db.list("bank_accounts", { where: { entityId }, orderBy: "name" }), entityAccounts(entityId), entityEntries(entityId), db.list("bank_transactions", { where: { entityId } })]);
   const bal = accountBalances(entries);
   const writable = can(user, "books:write");
+  // Bank and cash accounts that were already in the chart (a QuickBooks migration) take their place here by themselves.
+  const connected = writable ? await linkChartBanks(entityId, { accounts, banks, entries, baseCurrency: entity.baseCurrency }) : [];
+  if (connected.length > 0) { banks.push(...connected); banks.sort((x, y) => x.name.localeCompare(y.name)); }
   const b = base(entityId);
   // Unused bank/cash GL accounts, plus a pseudo entry the action understands as "create a new GL account".
   const glOptions = [
@@ -42,6 +47,7 @@ export default async function Bank({ params, searchParams }: { params: Params; s
   return (
     <div className="space-y-4 pb-8">
       <ErrorNotice error={first(sp.error)} ok={first(sp.ok)} />
+      <ConnectedBanks banks={connected} />
       <MisnamedBanks entityId={entityId} writable={writable} backTo={`${b}/bank`} banks={rows.filter((r) => r.bk.active).map((r) => ({ id: r.bk.id, name: r.bk.name, currency: r.bk.currency, lines: r.count }))} />
       <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
         <div className="min-w-0 space-y-4">

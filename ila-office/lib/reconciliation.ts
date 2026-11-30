@@ -30,6 +30,10 @@ export interface Reconciliation {
   lastStatementDate?: string;
   ledgerBalance: number;
   ledgerApproximate: boolean;
+  /** Entries in rupiah only on a foreign-currency account, not counted in the books balance (see `booksBalance`). */
+  ledgerUnknown: number;
+  /** The books balance starts from the account's opening balance at this date. */
+  ledgerFrom?: string;
   unbookedStatement: ReconItem[];
   unpresentedLedger: ReconItem[];
   clearedLedger: ReconItem[];
@@ -44,12 +48,48 @@ export interface Reconciliation {
 }
 
 /** Movement of one journal line on the bank's GL account, in the bank account's currency. */
-export function bankLineAmount(line: JournalLine, currency: string): { amount: number; approximate: boolean } {
+export function bankLineAmount(line: JournalLine, currency: string): { amount: number; approximate: boolean; unknown?: boolean } {
   const idr = line.debit - line.credit;
   if (currency === "IDR") return { amount: idr, approximate: false };
   if (line.currency === currency && typeof line.fxAmount === "number") return { amount: (idr < 0 ? -1 : 1) * Math.abs(line.fxAmount), approximate: false };
   if (line.fxRate && line.fxRate > 0) return { amount: idr / line.fxRate, approximate: true };
-  return { amount: idr, approximate: true };
+  // Posted in rupiah only (a history migrated from QuickBooks): what it was in the account's currency is not known.
+  // Counting the rupiah as if they were dollars would be plainly wrong, so it counts for nothing and is flagged.
+  return { amount: 0, approximate: true, unknown: true };
+}
+
+export interface BooksBalance {
+  amount: number;
+  /** Some lines were converted from rupiah at their rate, or could not be counted at all. */
+  approximate: boolean;
+  /** Entries posted in rupiah only on a foreign-currency account: not counted. */
+  unknown: number;
+  /** The balance starts from the account's opening balance at this date (`openingBalance`, `openingDate`). */
+  from?: string;
+}
+
+/**
+ * What the books say a bank account holds, in its own currency, at a date. Rupiah accounts: every posted movement.
+ * Foreign-currency accounts: each line in its currency. When the account's history is in rupiah only (a ledger
+ * migrated from QuickBooks) the balance cannot be rebuilt from it: once the account has its opening balance in its
+ * own currency at a date (`openingBalance`, `openingDate`), the books balance is that balance plus what was posted
+ * after that date; until then the rupiah-only entries are left out and counted in `unknown`.
+ */
+export function booksBalance(bank: Pick<BankAccount, "accountId" | "currency" | "entityId" | "openingBalance" | "openingDate">, entries: JournalEntry[], endDate: string): BooksBalance {
+  const ccy = bank.currency;
+  const touching = entries.filter((e) => e.status === "posted" && e.entityId === bank.entityId && e.date <= endDate && e.lines.some((l) => l.accountId === bank.accountId));
+  const of = (e: JournalEntry) => {
+    let amount = 0, approximate = false, unknown = false;
+    for (const l of e.lines) if (l.accountId === bank.accountId) { const a = bankLineAmount(l, ccy); amount += a.amount; approximate ||= a.approximate; unknown ||= Boolean(a.unknown); }
+    return { date: e.date, amount, approximate, unknown };
+  };
+  const moves = touching.map(of);
+  const opening = ccy !== "IDR" && typeof bank.openingBalance === "number" && bank.openingDate && bank.openingDate <= endDate ? bank.openingDate : undefined;
+  // The opening balance stands in for a history that cannot be read in the account's currency, and only for that.
+  const from = opening && moves.some((m) => m.unknown && m.date <= opening) ? opening : undefined;
+  const counted = from ? moves.filter((m) => m.date > from) : moves;
+  const amount = (from ? (bank.openingBalance as number) : 0) + counted.reduce((s, m) => s + m.amount, 0);
+  return { amount: roundMoney(amount, ccy), approximate: counted.some((m) => m.approximate), unknown: counted.filter((m) => m.unknown).length, from };
 }
 
 /** Two decimals in every currency: rupiah statements carry cents too. */
@@ -75,9 +115,11 @@ export function buildReconciliation(input: { bank: BankAccount; transactions: Ba
     for (const l of e.lines) if (l.accountId === bank.accountId) { const a = bankLineAmount(l, ccy); amount += a.amount; approximate ||= a.approximate; }
     return { amount: round(amount), approximate };
   };
-  const touching = posted.filter((e) => e.lines.some((l) => l.accountId === bank.accountId));
-  for (const e of touching) { const m = movement(e); ledger += m.amount; ledgerApproximate ||= m.approximate; }
-  ledger = round(ledger);
+  const books = booksBalance(bank, posted, endDate);
+  // Entries the opening balance already stands for are not open items of the reconciliation.
+  const touching = posted.filter((e) => e.lines.some((l) => l.accountId === bank.accountId) && (!books.from || e.date > books.from));
+  ledger = books.amount;
+  ledgerApproximate = books.approximate;
 
   // Statement side.
   const txs = input.transactions.filter((t) => t.bankAccountId === bank.id);
@@ -114,7 +156,7 @@ export function buildReconciliation(input: { bank: BankAccount; transactions: Ba
   const tolerance = 0.005;
   return {
     period, endDate, currency: ccy, statementBalance, statementBalanceSource, lastStatementDate: upTo.at(-1)?.date,
-    ledgerBalance: ledger, ledgerApproximate, unbookedStatement, unpresentedLedger, clearedLedger, sumUnbooked, sumUnpresented,
+    ledgerBalance: ledger, ledgerApproximate, ledgerUnknown: books.unknown, ledgerFrom: books.from, unbookedStatement, unpresentedLedger, clearedLedger, sumUnbooked, sumUnpresented,
     adjustedBank, adjustedBooks, difference, balanced: difference !== null && Math.abs(difference) <= tolerance,
     matchedCount: txs.filter((t) => t.status === "matched" && t.date <= endDate).length, excludedCount: txs.filter((t) => t.status === "excluded" && t.date <= endDate).length,
   };

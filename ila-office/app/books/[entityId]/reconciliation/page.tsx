@@ -7,6 +7,8 @@ import { buildReconciliation } from "@/lib/reconciliation";
 import { Badge, Cols, Dash, EmptyState, TableCard } from "@/components/ui";
 import { ErrorNotice, base, first, requireEntity, type Params, type Search } from "../shared";
 import { MisnamedBanks } from "../bank/MisnamedBanks";
+import { ConnectedBanks } from "../bank/ConnectedBanks";
+import { linkChartBanks } from "@/lib/bank-accounts";
 
 export const dynamic = "force-dynamic";
 
@@ -15,13 +17,16 @@ export default async function ReconciliationIndex({ params, searchParams }: { pa
   const user = await requireUser();
   const { entityId } = await params;
   const sp = await searchParams;
-  await requireEntity(entityId);
+  const entity = await requireEntity(entityId);
   const [banks, transactions, entries] = await Promise.all([
     db.list("bank_accounts", { where: { entityId } }),
     db.list("bank_transactions", { where: { entityId } }),
     db.list("journal_entries", { where: { entityId, status: "posted" } }),
   ]);
   const b = base(entityId);
+  // Bank and cash accounts that were already in the chart (a QuickBooks migration) take their place here by themselves.
+  const connected = can(user, "books:write") ? await linkChartBanks(entityId, { banks, entries, baseCurrency: entity.baseCurrency }) : [];
+  banks.push(...connected);
   const rows = banks.filter((x) => x.active).sort((x, y) => x.name.localeCompare(y.name)).map((bank) => {
     const txs = transactions.filter((t) => t.bankAccountId === bank.id);
     const lastLine = txs.reduce<string | undefined>((m, t) => (!m || t.date > m ? t.date : m), undefined);
@@ -33,6 +38,7 @@ export default async function ReconciliationIndex({ params, searchParams }: { pa
   return (
     <div className="space-y-4 pb-8">
       <ErrorNotice error={first(sp.error)} ok={first(sp.ok)} />
+      <ConnectedBanks banks={connected} />
       <MisnamedBanks entityId={entityId} writable={can(user, "books:write")} backTo={`${b}/reconciliation`} banks={rows.map((x) => ({ id: x.bank.id, name: x.bank.name, currency: x.bank.currency, lines: x.lines }))} />
       <p className="text-sm text-ink-500">Every month, each bank account's statement closing balance is reconciled with the books: import the statement (PDF e-statement, Excel or CSV), match its lines to invoices, bills or journals, list the ledger entries that have not reached the bank yet, and sign the month off.</p>
       {rows.length === 0 ? <EmptyState title="No bank account yet" hint="Add the bank accounts on the Bank tab, then import their statements." action={<Link href={`${b}/bank`} className="btn-primary">Bank accounts</Link>} /> : (
@@ -46,7 +52,7 @@ export default async function ReconciliationIndex({ params, searchParams }: { pa
                   <td><Link href={`${b}/bank/${bank.id}/reconcile?period=${period}`} className="cell-primary" title={bank.name}>{bank.name}</Link><span className="cell-sub">{[bank.bankName, bank.accountNumber].filter(Boolean).join(" · ")}{lines ? ` · ${lines} statement lines` : " · no statement imported"}</span></td>
                   <td className="text-xs">{bank.currency}</td>
                   <td className="num">{r.statementBalance === null ? <Dash /> : <><span className="money">{fmtMoney(r.statementBalance, bank.currency)}</span><span className="cell-sub">{fmtDate(r.lastStatementDate)}</span></>}</td>
-                  <td className="num"><span className="money">{fmtMoney(r.ledgerBalance, bank.currency)}</span><span className="cell-sub">{periodLabel(period)}</span></td>
+                  <td className="num"><span className="money">{fmtMoney(r.ledgerBalance, bank.currency)}</span><span className="cell-sub" title={r.ledgerUnknown > 0 ? `${r.ledgerUnknown} entries are in rupiah only and are not counted: set the opening balance in ${bank.currency} under Edit account details of the account` : undefined}>{r.ledgerUnknown > 0 ? `≈ history in rupiah not counted` : periodLabel(period)}</span></td>
                   <td className="num">{r.difference === null ? <Badge tone="slate">no statement balance</Badge> : r.balanced ? <Badge tone="green">balanced</Badge> : <span className="money text-red-700">{fmtMoney(r.difference, bank.currency)}</span>}</td>
                   <td className="num">{r.unbookedStatement.length ? <Badge tone="amber">{r.unbookedStatement.length}</Badge> : <span className="text-ink-500">0</span>}</td>
                   <td>{last ? <><span className="cell text-xs">{periodLabel(last.period)}</span><span className="cell-sub">{fmtDate(last.at.slice(0, 10))}{last.byName ? ` · ${last.byName}` : ""}</span></> : <span className="text-xs text-ink-500">never</span>}</td>
