@@ -307,6 +307,7 @@ export function StatementImport({ entityId, bankAccountId, currency, bankName, l
               {results.length > 1 || multi ? <><span className="font-medium">{r.currency}</span> into {r.bankName}: </> : null}imported {r.inserted} line{r.inserted === 1 ? "" : "s"}, skipped {r.skipped} already imported{r.updated ? `, ${r.updated} of them corrected to the statement's exact amount (cents restored)` : ""}{r.errors.length ? `, ${r.errors.length} unreadable` : ""}. <Link href={r.bankId === bankAccountId ? `${listHref}?status=unmatched` : `/books/${entityId}/bank/${r.bankId}?status=unmatched`} className="font-semibold underline">Reconcile {results.length > 1 ? r.currency : "now"} →</Link>
             </p>
           ))}
+          {results.some((r) => r.inserted > 0) && <p className="pt-1 text-xs">Next: each new line is shown with the account of this chart it most likely belongs to. Open the account, check the suggestions and book them in one go.</p>}
         </div>
       )}
       {(!results || results.length === 0 || error) && (

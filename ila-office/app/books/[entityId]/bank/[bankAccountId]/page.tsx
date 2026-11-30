@@ -7,7 +7,9 @@ import { currencyOptions, fmtMoney } from "@/lib/money";
 import { Badge, statusTone, Chips, Cols, Dash, EmptyState, TableCard, withParams, Stat } from "@/components/ui";
 import { ConfirmForm } from "@/components/client";
 import { ErrorNotice, base, first, requireEntity, type Search } from "../../shared";
-import { excludeTxAction, unmatchTxAction, updateBankAccountAction } from "../actions";
+import { allocateSuggestedAction, excludeTxAction, unmatchTxAction, updateBankAccountAction } from "../actions";
+import { suggestForBank } from "@/lib/bank-allocate-services";
+import { ALLOCATE_FORM, AllocateBar } from "./AllocateBar";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +24,12 @@ export default async function BankTransactions({ params, searchParams }: { param
   const all = await db.list("bank_transactions", { where: { entityId, bankAccountId } });
   const months = [...new Set(all.map((t) => t.date.slice(0, 7)))].sort().reverse();
   const rows = all.filter((t) => (status === "all" || t.status === status) && (!month || t.date.startsWith(month)) && (!q || t.description.toLowerCase().includes(q) || t.reference?.toLowerCase().includes(q))).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+  // The unmatched view proposes an account of the entity's chart for each line (lib/bank-allocate.ts), for the lines shown.
+  const proposing = status === "unmatched";
+  const shown = rows.slice(0, 500);
+  const { suggestions, accounts } = proposing ? await suggestForBank(entityId, bank, shown) : { suggestions: new Map<string, never>(), accounts: [] };
+  const accountOf = new Map(accounts.map((a) => [a.id, a]));
+  const sure = [...suggestions.values()].filter((x) => x.confidence === "high").length;
   const journalIds = rows.map((t) => t.matchedJournalId).filter((x): x is string => Boolean(x));
   const journals = await db.getMany("journal_entries", journalIds);
   const writable = can(user, "books:write");
@@ -62,20 +70,21 @@ export default async function BankTransactions({ params, searchParams }: { param
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Chips items={[{ href: withParams(here, current, { status: "unmatched" }), label: `Unmatched (${counts.unmatched})`, active: status === "unmatched" }, { href: withParams(here, current, { status: "matched" }), label: `Matched (${counts.matched})`, active: status === "matched" }, { href: withParams(here, current, { status: "excluded" }), label: `Excluded (${counts.excluded})`, active: status === "excluded" }, { href: withParams(here, current, { status: "all" }), label: "All", active: status === "all" }]} />
-        <form method="get" className="flex items-center gap-2">
+        <form method="get" className="flex flex-wrap items-center gap-2">
           <input type="hidden" name="status" value={status} />
           <select name="month" defaultValue={month ?? ""} className="input !w-auto !py-1"><option value="">All months</option>{months.map((m) => <option key={m} value={m}>{periodLabel(m)}</option>)}</select>
-          <input name="q" defaultValue={q} placeholder="Search description…" className="input !w-56 !py-1" />
+          <input name="q" defaultValue={q} placeholder="Search description…" className="input !w-56 max-w-full !py-1" />
           <button className="btn-secondary !py-1 text-xs">Filter</button>
         </form>
       </div>
+      {proposing && writable && suggestions.size > 0 && <AllocateBar action={allocateSuggestedAction.bind(null, entityId, bank.id)} suggested={suggestions.size} unmatched={shown.length} sure={sure} />}
       {rows.length === 0 ? <EmptyState title={all.length === 0 ? "No statement lines yet" : "Nothing here"} hint={all.length === 0 ? "Import a CSV export from the bank to start reconciling." : "Change the filter."} action={all.length === 0 ? <Link href={`${here}/import`} className="btn-primary">Import CSV</Link> : undefined} /> : (
         <TableCard footer={rows.length > 500 && <span>Showing 500 of {rows.length} lines.</span>}>
-          <table className="table table-data min-w-[970px]">
-            <Cols widths={[122, undefined, 136, 136, 136, 100, 190]} />
-            <thead><tr><th>Date</th><th>Description</th><th className="num">In</th><th className="num">Out</th><th className="num">Balance</th><th>Status</th><th>Matched to</th></tr></thead>
+          <table className={`table table-data ${proposing ? "min-w-[1060px]" : "min-w-[970px]"}`}>
+            <Cols widths={proposing ? [100, undefined, 136, 136, 136, 230, 132] : [122, undefined, 136, 136, 136, 100, 190]} />
+            <thead><tr><th>Date</th><th>Description</th><th className="num">In</th><th className="num">Out</th><th className="num">Balance</th><th>{proposing ? "Suggested account" : "Status"}</th><th>{proposing ? "" : "Matched to"}</th></tr></thead>
             <tbody>
-              {rows.slice(0, 500).map((t) => {
+              {shown.map((t) => {
                 const j = t.matchedJournalId ? journals.get(t.matchedJournalId) : undefined;
                 const docHref = t.matchedDocument?.type === "invoice" ? `${b}/sales/${t.matchedDocument.id}` : t.matchedDocument?.type === "bill" ? `${b}/purchases/${t.matchedDocument.id}` : j ? `${b}/journal/${j.id}` : undefined;
                 const docLabel = `${t.matchedDocument?.type ?? "journal"}${j ? ` ${j.number}` : ""}`;
@@ -87,7 +96,20 @@ export default async function BankTransactions({ params, searchParams }: { param
                     <td className="num text-green-700">{t.amount > 0 ? <span className="money">{fmtMoney(t.amount, bank.currency)}</span> : <Dash />}</td>
                     <td className="num text-red-700">{t.amount < 0 ? <span className="money">{fmtMoney(-t.amount, bank.currency)}</span> : <Dash />}</td>
                     <td className="num text-ink-500">{t.balance !== undefined ? <span className="money">{fmtMoney(t.balance, bank.currency)}</span> : <Dash />}</td>
-                    <td><Badge tone={statusTone(t.status)}>{t.status}</Badge></td>
+                    {proposing ? (() => {
+                      const sug = suggestions.get(t.id);
+                      const acc = sug ? accountOf.get(sug.accountId) : undefined;
+                      if (!sug || !acc) return <td className="text-xs text-ink-500" title="Nothing in this chart or in the lines booked before says where this line goes: use Match">no suggestion</td>;
+                      const label = `${acc.code} ${acc.name}`;
+                      return (
+                        <td className="text-xs" data-testid="suggestion">
+                          <label className="flex items-start gap-2">
+                            {writable && <input type="checkbox" form={ALLOCATE_FORM} name="pick" value={`${t.id}|${acc.id}`} defaultChecked={sug.confidence === "high"} className="checkbox mt-0.5" aria-label={`Book this line to ${label}`} />}
+                            <span className="min-w-0"><span className="cell font-medium" title={label}>{label}</span><span className="cell-sub" title={sug.why}>{sug.why}</span></span>
+                          </label>
+                        </td>
+                      );
+                    })() : <td><Badge tone={statusTone(t.status)}>{t.status}</Badge></td>}
                     <td className="text-xs">
                       {!docHref && !hasAction ? <Dash /> : t.status === "matched" ? (
                         <>
