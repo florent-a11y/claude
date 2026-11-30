@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { mapBankRows, type CsvMapping, type DateFormat, type ParsedBankRow } from "@/lib/ledger";
 import { columnDecimals, fmtNumber } from "@/lib/money";
-import { NEW_BANK, NEW_GL, SKIP_SECTION, SWITCH_PREFIX, planSections, suggestBankName, suggestGlAccount, type GlOption, type SectionBank } from "@/lib/bank-sections";
+import { NEW_BANK, NEW_GL, SKIP_SECTION, SWITCH_PREFIX, misnamedCurrency, planSections, suggestBankName, suggestGlAccount, type GlOption, type SectionBank } from "@/lib/bank-sections";
 import { Cols, Dash, TableCard } from "@/components/ui";
 
 type Col = "date" | "description" | "amount" | "debit" | "credit" | "balance" | "reference";
@@ -53,7 +53,8 @@ export function StatementImport({ entityId, bankAccountId, currency, bankName, l
   // A locked e-statement: the password is typed here, sent with the file for that one read and kept nowhere.
   const [needsPassword, setNeedsPassword] = useState(false);
   const [password, setPassword] = useState("");
-  const opened: SectionBank = useMemo(() => ({ id: bankAccountId, name: bankName, currency, active: true }), [bankAccountId, bankName, currency]);
+  // The account as it stands now: its currency may have been corrected by an import made on this screen.
+  const opened: SectionBank = useMemo(() => knownBanks.find((b) => b.id === bankAccountId) ?? { id: bankAccountId, name: bankName, currency, active: true }, [knownBanks, bankAccountId, bankName, currency]);
 
   const parse = async (f: File, preset?: string, pw = password) => {
     setBusy("parse"); setError(null); setResults(null);
@@ -70,7 +71,9 @@ export function StatementImport({ entityId, bankAccountId, currency, bankName, l
       // own currency when the file has it, else on the largest section.
       const sectionsFound = planSections(p.currencies ?? {}, knownBanks, opened);
       setTargets(Object.fromEntries(sectionsFound.map((x) => [x.currency, x.target])));
-      setNewBank(Object.fromEntries(sectionsFound.map((x) => [x.currency, { name: suggestBankName(bankName, currency, x.currency), gl: suggestGlAccount(glOptions, x.currency) }])));
+      // A new account is named after the opened one, with the code its name carries replaced ("OCBC - USD" → "OCBC - EUR").
+      const nameCode = misnamedCurrency(opened) ?? opened.currency;
+      setNewBank(Object.fromEntries(sectionsFound.map((x) => [x.currency, { name: suggestBankName(bankName, nameCode, x.currency), gl: suggestGlAccount(glOptions, x.currency) }])));
       setSection(sectionsFound[0]?.currency ?? "");
       if (p.preset === "generic") {
         const first = p.grid[0] ?? [];
@@ -193,6 +196,11 @@ export function StatementImport({ entityId, bankAccountId, currency, bankName, l
               {isPdf && rows.length > 0 && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={flipPdf} onChange={(e) => setFlipPdf(e.target.checked)} className="checkbox" /> Flip all signs (if money in and out look swapped)</label>}
             </div>
             {isPdf && (parsed.coverage?.length ?? 0) > 0 && <p className="text-xs text-ink-500">{parsed.coverage!.map((c, i) => <span key={i}>{i > 0 && " · "}<span className={c.ok ? undefined : "font-medium text-amber-800"}>{c.text}</span></span>)}</p>}
+            {multi && plan.filter((x) => targets[x.currency] === `${SWITCH_PREFIX}${bankAccountId}`).map((x) => (
+              <p key={x.currency} className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900" data-testid="opened-switch">
+                {bankName} is set to {opened.currency}, though it is named for {x.currency}. This import corrects it to {x.currency} and sends the {x.currency} lines to it; the lines in other currencies go to the accounts chosen below.
+              </p>
+            ))}
             {multi && (
               <div className="rounded-lg border border-slate-200">
                 <table className="table table-data">
@@ -211,7 +219,7 @@ export function StatementImport({ entityId, bankAccountId, currency, bankName, l
                               <select value={target} onChange={(e) => setTarget(x.currency, e.target.value)} className="input !w-auto !py-1" aria-label={`Where the ${x.currency} lines go`}>
                                 {target === "" && <option value="">— choose the {x.currency} account —</option>}
                                 {x.candidates.map((b) => <option key={b.id} value={b.id}>{b.name}{b.id === bankAccountId ? " (this account)" : ""}</option>)}
-                                {x.convertible.map((b) => <option key={b.id} value={`${SWITCH_PREFIX}${b.id}`}>{b.name} (set to {b.currency} today: switch it to {x.currency})</option>)}
+                                {x.convertible.map((b) => <option key={b.id} value={`${SWITCH_PREFIX}${b.id}`}>{b.name}{b.id === bankAccountId ? ", this account" : ""} (set to {b.currency} today: switch it to {x.currency})</option>)}
                                 <option value={NEW_BANK}>Create {/^[AEIOU]/.test(x.currency) ? "an" : "a"} {x.currency} bank account…</option>
                                 <option value={SKIP_SECTION}>Do not import these lines</option>
                               </select>

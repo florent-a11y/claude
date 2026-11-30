@@ -12,6 +12,8 @@ import { MoneyInput } from "@/components/MoneyInput";
 import { ErrorNotice, base, first, requireEntity, type Params, type Search } from "../shared";
 import { createBankAccountAction, transferAction } from "./actions";
 import { FxRateField } from "@/components/FxRateField";
+import { CurrencyFromName } from "@/components/CurrencyFromName";
+import { MisnamedBanks } from "./MisnamedBanks";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +42,7 @@ export default async function Bank({ params, searchParams }: { params: Params; s
   return (
     <div className="space-y-4 pb-8">
       <ErrorNotice error={first(sp.error)} ok={first(sp.ok)} />
+      <MisnamedBanks entityId={entityId} writable={writable} backTo={`${b}/bank`} banks={rows.filter((r) => r.bk.active).map((r) => ({ id: r.bk.id, name: r.bk.name, currency: r.bk.currency, lines: r.count }))} />
       <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
         <div className="min-w-0 space-y-4">
           {rows.length === 0 ? <EmptyState title="No bank account yet" hint="Add the entity's bank and cash accounts, then import statements (OCBC, Mandiri, BNI, Aspire CSV) to reconcile." /> : (
@@ -99,6 +102,8 @@ export default async function Bank({ params, searchParams }: { params: Params; s
                 <Field label="Currency" hint="The currency the bank keeps the account in: USD for a USD account."><Select name="currency" defaultValue="IDR" options={currencyOptions()} /></Field>
                 <Field label="Opening date"><input name="openingDate" type="date" className="input" /></Field>
                 <Field label="Opening balance" hint="Statement balance at the opening date." className="col-span-2"><MoneyInput name="openingBalance" currencyField="currency" allowNegative placeholder="" /></Field>
+                {/* "OCBC - USD" selects USD: an account saved in the default currency by mistake takes no USD statement line. */}
+                <CurrencyFromName className="col-span-2 -mt-1 text-xs" />
               </div>
               <Field label="GL account" hint="Type to search an unused bank/cash account, or choose “Create a new GL account”."><AccountPicker name="accountId" accounts={glOptions} defaultValue={glOptions[0].id} required /></Field>
               <div className="grid grid-cols-2 gap-3">

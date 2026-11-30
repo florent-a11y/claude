@@ -35,27 +35,58 @@ export interface SectionPlan {
 
 const ccy = (s: string) => s.trim().toUpperCase();
 
+/** Currencies a bank account may be named for; the same codes the statement reader recognises (lib/bank-pdf.ts). */
+export const BANK_NAME_CURRENCIES = ["IDR", "USD", "EUR", "SGD", "AUD", "GBP", "JPY", "HKD", "CNY", "CNH", "CHF", "MYR", "THB", "NZD", "CAD", "AED", "SAR", "KRW", "INR", "PHP", "VND", "TWD"] as const;
+
+/** The currency codes a bank account's name carries as words of their own: "OCBC - USD" → ["USD"], "USD to IDR sweep" → ["USD", "IDR"]. */
+export function currenciesInName(name: string): string[] {
+  const words = new Set(name.toUpperCase().split(/[^A-Z]+/));
+  return BANK_NAME_CURRENCIES.filter((c) => words.has(c));
+}
+
+/**
+ * The currency an account is named for when that is not the one it is kept in: "OCBC - USD" saved with currency IDR
+ * (the form's default) gives "USD". Undefined when the name carries no code, its own code, or several codes.
+ */
+export function misnamedCurrency(bank: Pick<SectionBank, "name" | "currency">): string | undefined {
+  const named = currenciesInName(bank.name);
+  return named.length === 1 && named[0] !== ccy(bank.currency) ? named[0] : undefined;
+}
+
 /**
  * Where each currency section goes by default. The account the import was opened from takes its own currency; any
  * other currency goes to the only active account kept in it, to a new account when there is none, and is left for
  * the user to choose when there are several. Sections come back with the opened account's currency first, then by
  * number of lines.
+ *
+ * The opened account may itself be the one saved in the wrong currency: "OCBC - USD" kept in IDR, no line stored yet,
+ * and the statement has a USD section. It is then the USD account: that section goes to it (switched to USD first),
+ * and the section in the currency it was wrongly saved in goes to the entity's other account in that currency, never
+ * to it.
  */
 export function planSections(currencies: Record<string, number>, banks: SectionBank[], opened: SectionBank): SectionPlan[] {
-  const own = ccy(opened.currency);
-  return Object.entries(currencies)
-    .filter(([, lines]) => lines > 0)
-    .map(([code, lines]): SectionPlan => {
-      const currency = ccy(code);
-      const candidates = banks.filter((b) => b.active !== false && ccy(b.currency) === currency);
-      const named = new RegExp(`\\b${currency.replace(/[^A-Z]/g, "")}\\b`, "i");
-      const convertible = currency === own ? [] : banks.filter((b) => b.active !== false && b.id !== opened.id && ccy(b.currency) !== currency && canChangeBankCurrency(b.lines) && named.test(b.name));
-      const target = currency === own ? opened.id
-        : candidates.length === 1 ? candidates[0].id
+  const found = new Set(Object.entries(currencies).filter(([, lines]) => lines > 0).map(([code]) => ccy(code)));
+  const wrong = misnamedCurrency(opened);
+  // The currency the opened account really stands for in this import.
+  const openedAs = wrong && found.has(wrong) && canChangeBankCurrency(opened.lines) ? wrong : undefined;
+  const own = openedAs ?? ccy(opened.currency);
+  const others = banks.filter((b) => b.active !== false && b.id !== opened.id);
+  return [...found]
+    .map((currency): SectionPlan => {
+      const lines = currencies[Object.keys(currencies).find((k) => ccy(k) === currency)!];
+      const candidates = others.filter((b) => ccy(b.currency) === currency);
+      if (currency === own) {
+        // The opened account takes it: as it is, or once switched to the currency it is named for.
+        return openedAs
+          ? { currency, lines, candidates, convertible: [opened], target: `${SWITCH_PREFIX}${opened.id}` }
+          : { currency, lines, candidates: [opened, ...candidates], convertible: [], target: opened.id };
+      }
+      const convertible = others.filter((b) => ccy(b.currency) !== currency && canChangeBankCurrency(b.lines) && currenciesInName(b.name).includes(currency));
+      const target = candidates.length === 1 ? candidates[0].id
         : candidates.length > 1 ? ""
         : convertible.length === 1 ? `${SWITCH_PREFIX}${convertible[0].id}`
         : convertible.length > 1 ? "" : NEW_BANK;
-      return { currency, lines, candidates: currency === own && !candidates.some((b) => b.id === opened.id) ? [opened, ...candidates] : candidates, convertible, target };
+      return { currency, lines, candidates, convertible, target };
     })
     .sort((a, b) => (a.currency === own ? -1 : b.currency === own ? 1 : b.lines - a.lines || a.currency.localeCompare(b.currency)));
 }
