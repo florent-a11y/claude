@@ -13,8 +13,7 @@ import { MoneyInput } from "@/components/MoneyInput";
 import { ErrorNotice, base, first, requireEntity, type Search } from "../../shared";
 import { postInvoiceAction, receiptAction, voidInvoiceAction, voidPaymentAction } from "../actions";
 import { SendPanel } from "./SendPanel";
-import { defaultPaymentInstructions } from "../_data";
-import { fullName } from "@/lib/util";
+import { defaultPaymentInstructions, invoiceRecipient } from "../_data";
 import { resolveInvoiceSettings } from "@/lib/invoice-settings";
 import { FxRateField } from "@/components/FxRateField";
 
@@ -28,16 +27,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const invoice = await db.get("invoices", invoiceId);
   if (!invoice || invoice.entityId !== entityId) notFound();
   // Recipient and greeting for "Send to client": the invoice email, else the CRM contact / company primary contact.
-  let to = invoice.customer.email ?? "";
-  let greetingName = invoice.customer.name;
-  if (invoice.customer.type === "contact" && invoice.customer.id) {
-    const c = await db.get("contacts", invoice.customer.id);
-    if (c) { to = to || c.email || ""; greetingName = c.firstName || fullName(c) || greetingName; }
-  } else if (invoice.customer.type === "company" && invoice.customer.id) {
-    const co = await db.get("companies", invoice.customer.id);
-    const c = co?.primaryContactId ? await db.get("contacts", co.primaryContactId) : null;
-    if (c) { to = to || c.email || ""; greetingName = c.firstName || greetingName; }
-  }
+  const { to, greetingName } = await invoiceRecipient(invoice);
   const paymentInstructions = invoice.paymentInstructions ?? (await defaultPaymentInstructions(entityId));
   const [payments, banks, accounts] = await Promise.all([db.list("payments", { where: { entityId, invoiceId }, orderBy: "date" }), db.list("bank_accounts", { where: { entityId, active: true } }), db.list("accounts", { where: { entityId } })]);
   const accName = (id: string) => { const a = accounts.find((x) => x.id === id); return a ? `${a.code} ${a.name}` : id; };
@@ -104,9 +94,9 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           <Card title={`Receipts (${payments.length})`}>
             {payments.length === 0 ? <p className="text-sm text-ink-500">No receipt recorded yet.</p> : (
               <CardTable>
-                <table className="table table-data min-w-[640px]">
-                  <Cols widths={[118, undefined, 150, 90, 90]} />
-                  <thead><tr><th>Date</th><th>Bank</th><th className="num">Amount</th><th>Journal</th><th></th></tr></thead>
+                <table className="table table-data min-w-[720px]">
+                  <Cols widths={[118, undefined, 150, 150, 80, 80]} />
+                  <thead><tr><th>Date</th><th>Bank</th><th className="num">Amount</th><th>Payment receipt</th><th>Journal</th><th></th></tr></thead>
                   <tbody>
                     {payments.map((p) => {
                       const bankName = banks.find((x) => x.id === p.bankAccountId)?.name ?? p.bankAccountId;
@@ -116,6 +106,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                           <td className="whitespace-nowrap">{fmtDate(p.date)}</td>
                           <td><span className="cell" title={bankName}>{bankName}</span>{ref && <span className="cell-sub" title={ref}>{ref}</span>}</td>
                           <td className="num"><Money amount={p.amount} currency={p.currency} className="money" />{p.currency !== "IDR" && <span className="cell-sub">@ {p.fxRate}</span>}</td>
+                          <td className="text-xs"><Link href={`${here}/receipts/${p.id}`} className="font-medium text-brand-600 underline" title="Open the payment receipt: print it, download the PDF or email it to the client">{p.receiptNumber ?? "Receipt"}</Link><span className="cell-sub">{p.receiptSentAt ? `sent ${fmtDate(p.receiptSentAt.slice(0, 10))}` : "not sent yet"}</span></td>
                           <td className="text-xs">{p.journalId ? <Link href={`${b}/journal/${p.journalId}`} className="text-brand-600 underline">journal</Link> : <Dash />}</td>
                           <td className="no-print text-right">{writable && <ConfirmForm action={voidPaymentAction.bind(null, entityId, p.id, here)} message="Reverse this receipt? Its journal is voided and the invoice balance restored."><button className="text-xs text-red-600 underline" type="submit">reverse</button></ConfirmForm>}</td>
                         </tr>

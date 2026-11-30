@@ -3,7 +3,7 @@ import { fullName } from "@/lib/util";
 import { defaultSettlementNotes, resolveInvoiceSettings } from "@/lib/invoice-settings";
 import { invoiceBanks } from "@/lib/invoice-settings-services";
 import type { CustomerOpt, InvoiceFormDefaults, ServiceOpt } from "./InvoiceForm";
-import type { Entity } from "@/lib/types";
+import type { Entity, Invoice } from "@/lib/types";
 
 /** Customers come from the CRM: companies first (the entity's own client excluded when billing from a client's books is unusual), then contacts. */
 export async function customerOptions(): Promise<CustomerOpt[]> {
@@ -31,4 +31,22 @@ export async function defaultPaymentInstructions(entityId: string): Promise<stri
 export function invoiceFormDefaults(entity: Entity): InvoiceFormDefaults {
   const s = resolveInvoiceSettings(entity);
   return { pricesIncludeTax: s.pricesIncludeTax, dueDays: s.dueDays, dueDaysKind: s.dueDaysKind, notes: s.defaultNotes, taxLabel: s.taxLabel };
+}
+
+/**
+ * Who a document about an invoice is sent to, and how the message greets them: the email on the invoice, else the
+ * directory contact (the company's primary contact for a company), greeted by first name.
+ */
+export async function invoiceRecipient(invoice: Pick<Invoice, "customer">): Promise<{ to: string; greetingName: string }> {
+  let to = invoice.customer.email ?? "";
+  let greetingName = invoice.customer.name;
+  if (invoice.customer.type === "contact" && invoice.customer.id) {
+    const c = await db.get("contacts", invoice.customer.id);
+    if (c) { to = to || c.email || ""; greetingName = c.firstName || fullName(c) || greetingName; }
+  } else if (invoice.customer.type === "company" && invoice.customer.id) {
+    const co = await db.get("companies", invoice.customer.id);
+    const c = co?.primaryContactId ? await db.get("contacts", co.primaryContactId) : null;
+    if (c) { to = to || c.email || ""; greetingName = c.firstName || greetingName; }
+  }
+  return { to, greetingName };
 }

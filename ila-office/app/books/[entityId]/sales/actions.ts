@@ -6,6 +6,7 @@ import { num, str, rateOf } from "@/lib/util";
 import { db } from "@/lib/db";
 import { emailConfigured, defaultBcc, sendEmail } from "@/lib/email";
 import { invoicePdf } from "@/lib/invoice-settings-services";
+import { loadReceipt, receiptPdf } from "@/lib/receipt-services";
 import { act, base } from "../shared";
 
 const lineSchema = z.object({
@@ -73,7 +74,8 @@ export async function receiptAction(entityId: string, invoiceId: string, fd: For
     const user = await requirePermission("books:write");
     const v = receiptSchema.parse({ bankAccountId: str(fd, "bankAccountId"), date: str(fd, "date"), amount: num(fd, "amount", 0), fxRate: rateOf(fd, "fxRate") || undefined, reference: str(fd, "reference"), notes: str(fd, "notes") });
     const r = await recordReceipt(entityId, { invoiceId, ...v }, user.id);
-    return `${to}?ok=${encodeURIComponent(`Receipt recorded (${r.journal.number}); invoice ${r.invoice.status}`)}`;
+    // Straight to the payment receipt: it can be printed, downloaded or emailed to the client from there.
+    return `${to}/receipts/${r.payment.id}?ok=${encodeURIComponent(`Payment recorded (${r.journal.number}); invoice ${r.invoice.number} is ${r.invoice.status === "paid" ? "paid in full" : "partly paid"}. This is its receipt ${r.payment.receiptNumber}.`)}`;
   }, to);
 }
 
@@ -125,6 +127,39 @@ export async function sendInvoiceAction(entityId: string, invoiceId: string, fd:
     await db.insert("activities", {
       id: db.newId(), kind: "email", subject: note, body: `${v.subject}\n\n${v.message}`, at: now, byUserId: user.id, byName: user.name, entityId,
       companyId: invoice.customer.type === "company" ? invoice.customer.id : undefined, contactId: invoice.customer.type === "contact" ? invoice.customer.id : undefined,
+    });
+    return `${to}?ok=${encodeURIComponent(note)}`;
+  }, to);
+}
+
+/**
+ * "Send receipt to client": renders the payment receipt as a PDF and emails it (Resend) with the message the user
+ * confirmed, notes when and to whom on the payment, and logs it on the customer's timeline. Without an email service
+ * the receipt is only marked as sent, as for invoices.
+ */
+export async function sendReceiptAction(entityId: string, invoiceId: string, paymentId: string, fd: FormData) {
+  const to = `${base(entityId)}/sales/${invoiceId}/receipts/${paymentId}`;
+  await act(entityId, async () => {
+    const user = await requirePermission("books:write");
+    const v = sendSchema.parse({ to: str(fd, "to"), cc: str(fd, "cc"), subject: str(fd, "subject"), message: str(fd, "message") });
+    const receipt = await loadReceipt(entityId, paymentId);
+    if (receipt.invoice.id !== invoiceId) throw new Error("Receipt not found.");
+    const number = receipt.payment.receiptNumber!;
+    const now = new Date().toISOString();
+    let note: string;
+    if (emailConfigured()) {
+      const pdf = await receiptPdf(receipt);
+      const cc = (v.cc ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+      await sendEmail({ to: [v.to], cc, bcc: defaultBcc(), subject: v.subject, text: v.message, attachments: [{ filename: `${number}.pdf`, content: pdf, contentType: "application/pdf" }] });
+      note = `Receipt ${number} emailed to ${v.to}${cc.length ? ` (cc ${cc.join(", ")})` : ""} with the PDF attached`;
+    } else {
+      note = `Receipt ${number} marked as sent to ${v.to} (no email service configured; send the PDF manually)`;
+    }
+    await db.update("payments", paymentId, { receiptSentAt: now, receiptSentTo: v.to });
+    const customer = receipt.invoice.customer;
+    await db.insert("activities", {
+      id: db.newId(), kind: "email", subject: note, body: `${v.subject}\n\n${v.message}`, at: now, byUserId: user.id, byName: user.name, entityId,
+      companyId: customer.type === "company" ? customer.id : undefined, contactId: customer.type === "contact" ? customer.id : undefined,
     });
     return `${to}?ok=${encodeURIComponent(note)}`;
   }, to);
