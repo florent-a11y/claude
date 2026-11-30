@@ -33,7 +33,9 @@ export async function updateBankAccountAction(entityId: string, bankAccountId: s
   const to = `${base(entityId)}/bank/${bankAccountId}`;
   await act(entityId, async () => {
     await requirePermission("books:write");
-    const bank = await updateBankAccountDetails(entityId, bankAccountId, { name: str(fd, "name") ?? "", bankName: str(fd, "bankName") ?? "", accountNumber: str(fd, "accountNumber") ?? "", currency: str(fd, "currency") });
+    // The opening balance fields are on the form of a foreign-currency account only: left empty they are removed, absent they are untouched.
+    const opening = fd.has("openingBalance") ? { openingDate: str(fd, "openingDate") ?? null, openingBalance: str(fd, "openingBalance") ? num(fd, "openingBalance", Number.NaN) : null } : {};
+    const bank = await updateBankAccountDetails(entityId, bankAccountId, { name: str(fd, "name") ?? "", bankName: str(fd, "bankName") ?? "", accountNumber: str(fd, "accountNumber") ?? "", currency: str(fd, "currency"), ...opening });
     return `${to}?ok=${encodeURIComponent(`${bank.name} updated (${bank.currency})`)}`;
   }, to);
 }

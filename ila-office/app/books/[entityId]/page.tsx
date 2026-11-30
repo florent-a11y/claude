@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
+import { requireUser, can } from "@/lib/auth";
+import { linkChartBanks } from "@/lib/bank-accounts";
 import { db } from "@/lib/db";
 import { accountBalances, totalsByType } from "@/lib/balances";
 import { entityAccounts, entityEntries } from "@/lib/books";
@@ -12,7 +13,7 @@ import { base, requireEntity, type Params } from "./shared";
 export const dynamic = "force-dynamic";
 
 export default async function Overview({ params }: { params: Params }) {
-  await requireUser();
+  const user = await requireUser();
   const { entityId } = await params;
   const entity = await requireEntity(entityId);
   const today = todayISO();
@@ -23,6 +24,9 @@ export default async function Overview({ params }: { params: Params }) {
     db.count("bank_transactions", { entityId, status: "unmatched" }),
     db.list("bank_accounts", { where: { entityId, active: true } }),
   ]);
+  // Bank and cash accounts already in the chart (a QuickBooks migration) get their place under Bank and Reconciliation
+  // as soon as the books are opened, so every form that asks for a bank account offers them.
+  if (can(user, "books:write")) bankAccounts.push(...(await linkChartBanks(entityId, { accounts, entries, baseCurrency: entity.baseCurrency })));
   const bal = accountBalances(entries, { to: today });
   const cash = sumBySubtype(accounts, bal, ["cash", "bank"]);
   const arOutstanding = invoices.reduce((s, i) => s + toIDR(invoiceOutstanding(i), i.currency, i.fxRate), 0);

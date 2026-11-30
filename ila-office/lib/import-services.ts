@@ -683,6 +683,11 @@ export async function commitImport(plan: ImportPlan, fileName: string, byUserId?
     skipped: plan.duplicates.length + plan.skipped.length + plan.errors.length, errors, counts, byUserId, createdAt: new Date().toISOString(),
   };
   await db.insert("import_batches", batch);
+  // A chart or a journal history just arrived: its bank and cash accounts take their place under Bank and
+  // Reconciliation (lib/bank-from-chart.ts). A problem there never fails the import.
+  if (plan.entityId && (plan.kind === "qbo_accounts" || plan.kind === "qbo_journal" || plan.kind === "qbo_trial_balance")) {
+    await (await import("./bank-accounts")).linkChartBanks(plan.entityId).catch(() => undefined);
+  }
   return batch;
 }
 

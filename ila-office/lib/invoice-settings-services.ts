@@ -145,7 +145,9 @@ export async function invoiceLogo(entity: Pick<Entity, "invoiceSettings">): Prom
 
 /** The entity's active bank accounts, in the order they are listed in the automatic settlement notes. */
 export async function invoiceBanks(entityId: string): Promise<BankAccount[]> {
-  return db.list("bank_accounts", { where: { entityId, active: true } });
+  // An account connected automatically from the chart (lib/bank-from-chart.ts) is printed once it has an account
+  // number: without one the line tells a payer nothing, and a cash account has no place on an invoice.
+  return (await db.list("bank_accounts", { where: { entityId, active: true } })).filter((b) => !b.fromChart || Boolean(b.accountNumber?.trim()));
 }
 
 /** The PDF of an invoice as the entity's settings lay it out: what "Download PDF" serves and "Send to client" attaches. */
