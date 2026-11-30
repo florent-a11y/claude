@@ -313,6 +313,24 @@ export async function recordAuditMany(table: Table, rows: unknown[]): Promise<vo
   }
 }
 
+/** Called by lib/db.ts after removeMany: one "delete" entry per row for a handful, one entry for a large batch. */
+export async function recordAuditRemoved(table: Table, rows: unknown[]): Promise<void> {
+  if (!isAudited(table) || rows.length === 0) return;
+  try {
+    let drafts: Draft[];
+    if (rows.length > AUDIT_BULK_THRESHOLD) {
+      const entities = new Set(rows.map((r) => (plain(r) ? entityOf(table, r) : undefined)));
+      const sample = rows.slice(0, 3).map((r) => auditLabel(table, r)).join(", ");
+      drafts = [{ table, docId: "", action: "delete", label: `${rows.length} ${auditTableName(table, true)}`, entityId: entities.size === 1 ? [...entities][0] : undefined, summary: clip(`${sample}…`, 240), count: rows.length }];
+    } else {
+      drafts = rows.flatMap((r) => draftAudit(table, r, null) ?? []);
+    }
+    if (drafts.length > 0) await db.insertMany("audit_log", await stamp(drafts));
+  } catch (e) {
+    failed(table, e);
+  }
+}
+
 // ---------- Reading ----------
 
 export interface AuditQuery {

@@ -2,7 +2,8 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requirePermission, type SessionUser } from "@/lib/auth";
+import { can, requirePermission, type SessionUser } from "@/lib/auth";
+import { CompanyDeleteError, deleteCompany, type CompanyDeleteResult } from "@/lib/company-delete";
 import { db } from "@/lib/db";
 import { nowISO, todayISO } from "@/lib/dates";
 import { bool, num, str } from "@/lib/util";
@@ -160,4 +161,44 @@ export async function createBooksForCompanies() {
   revalidatePath("/books");
   const parts = [`${created} set${created === 1 ? "" : "s"} of books created`, ...(linked ? [`${linked} linked to existing books`] : []), ...(failed.length ? [`${failed.length} failed (${failed.slice(0, 3).join("; ")})`] : [])];
   redirect(`/clients/companies?${failed.length ? "error" : "ok"}=${encodeURIComponent(parts.join(", ") + ". Review each entity's tax profile in Settings → Entities, then import its QuickBooks data from Settings → Import.")}`);
+}
+
+/**
+ * Deletes a company from the directory (rules in lib/company-delete.ts): refused while an invoice, a bill or books
+ * with history depend on it, and its empty books go with it only for an administrator. The confirmation page shows
+ * what goes before this runs; a refusal comes back to that page.
+ */
+export async function deleteCompanyAction(id: string) {
+  const user = await requirePermission("crm:write");
+  let result: CompanyDeleteResult;
+  try {
+    result = await deleteCompany(id, { admin: can(user, "admin") });
+  } catch (e) {
+    if (!(e instanceof CompanyDeleteError)) throw e;
+    redirect(`/clients/companies/${id}/delete?error=${encodeURIComponent(e.message)}`);
+  }
+  revalidatePath("/clients/companies");
+  revalidatePath("/clients/contacts");
+  if (result.booksDeleted) { revalidatePath("/settings/entities"); revalidatePath("/books"); revalidatePath("/tax"); }
+  const also = [
+    result.booksDeleted ? `its empty books (${result.booksDeleted})` : "",
+    result.activitiesRemoved ? `${result.activitiesRemoved} timeline entr${result.activitiesRemoved === 1 ? "y" : "ies"}` : "",
+    result.filesRemoved ? `${result.filesRemoved} file${result.filesRemoved === 1 ? "" : "s"}` : "",
+  ].filter(Boolean);
+  const kept = result.contactsUnlinked ? ` ${result.contactsUnlinked} contact${result.contactsUnlinked === 1 ? " stays" : "s stay"} in the directory.` : "";
+  redirect(`/clients/companies?ok=${encodeURIComponent(`${result.name} was deleted${also.length ? `, with ${also.join(", ")}` : ""}.${kept}`)}`);
+}
+
+/** The alternative offered when a company cannot be deleted: it stays, with its history, as Inactive. */
+export async function setCompanyInactive(id: string) {
+  const user = await requirePermission("crm:write");
+  const company = await db.get("companies", id);
+  if (!company) throw new Error("Company not found");
+  if (company.status !== "inactive") {
+    await db.update("companies", id, { status: "inactive", updatedAt: nowISO() });
+    await logActivity({ kind: "status", subject: "Set to inactive", user, companyId: id });
+  }
+  revalidatePath("/clients/companies");
+  revalidatePath(`/clients/companies/${id}`);
+  redirect(`/clients/companies/${id}?ok=${encodeURIComponent(`${company.name} is now inactive: it stays in the directory with its history and no longer counts as an active client.`)}`);
 }

@@ -76,6 +76,7 @@ export async function MoneyMoveDetailPage({ kind, voidAction, params, searchPara
         </div>
         <div className="flex flex-wrap items-center gap-2 no-print">
           {locked && <Badge tone="amber">period locked</Badge>}
+          {writable && status === "posted" && !locked && journal?.status === "posted" && <Link href={`${here}/edit`} className="btn-secondary" title="Change the date, the accounts, the amounts or the texts">Edit</Link>}
           {writable && status === "posted" && !locked && (
             <ConfirmForm action={voidAction.bind(null, entityId, p.id)} message={`Void this ${meta.label.toLowerCase()}? ${journal ? `${journal.number} is voided too` : "Its journal entry is voided"}${txMatched ? " and the matched statement line becomes unmatched again" : ""}.`}>
               <button className="btn-danger" type="submit">Void</button>
