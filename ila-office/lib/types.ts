@@ -566,6 +566,9 @@ export interface Payment {
   status?: "posted" | "void";
   voidedAt?: string;
   createdByUserId?: string;
+  /** An expense or deposit edited after it was posted (lib/money-moves.ts `updateMoneyMove`); the earlier versions are on its journal entry's `revisions`. */
+  updatedAt?: string;
+  updatedByUserId?: string;
   attachments?: Attachment[];
 }
 

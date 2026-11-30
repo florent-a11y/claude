@@ -3,7 +3,8 @@ import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { periodOf } from "@/lib/dates";
 import { num, str, rateOf } from "@/lib/util";
-import { isMoneyMove, recordMoneyMove, voidMoneyMove, type MoneyMoveInput, type MoneyMoveKind } from "@/lib/money-moves";
+import { isMoneyMove, recordMoneyMove, updateMoneyMove, voidMoneyMove, type MoneyMoveInput, type MoneyMoveKind } from "@/lib/money-moves";
+import { registerNote } from "@/lib/asset-auto";
 import type { Account, AccountType, Payment, TaxTag } from "@/lib/types";
 import type { AccountOption } from "@/components/AccountPicker";
 import { act, base } from "../shared";
@@ -117,6 +118,18 @@ export async function createMoneyMove(kind: MoneyMoveKind, entityId: string, fd:
     const assets = r.assets.length ? `; ${r.assets.length} asset${r.assets.length === 1 ? "" : "s"} registered automatically (review under Assets)` : "";
     return `${to}/${r.payment.id}?ok=${encodeURIComponent(`${meta.label} recorded: ${r.journal.number} posted${tx ? " and the statement line matched" : ""}${assets}`)}`;
   }, `${to}/new${tx ? `?tx=${encodeURIComponent(tx)}` : ""}`);
+}
+
+/** Body of the edit action: saves over the posted entry and lands on its detail page, or back on the edit form with `?error=`. */
+export async function updateMoneyMoveFromPage(kind: MoneyMoveKind, entityId: string, paymentId: string, fd: FormData): Promise<never> {
+  const to = `${moneyMoveBase(entityId, kind)}/${paymentId}`;
+  const meta = MONEY_MOVE_META[kind];
+  return act(entityId, async () => {
+    const user = await requirePermission("books:write");
+    const { kind: _kind, bankTransactionId: _tx, ...input } = readMoneyMoveForm(kind, fd);
+    const r = await updateMoneyMove(entityId, paymentId, input, { byUserId: user.id, byName: user.name });
+    return `${to}?ok=${encodeURIComponent(`${meta.label} updated: ${r.journal.number} rewritten, the previous version is kept on the journal entry${registerNote(r.assets)}`)}`;
+  }, `${to}/edit`);
 }
 
 /** Body of the void action. */

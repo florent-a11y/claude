@@ -41,6 +41,7 @@ export default async function CompanyDetail({ params, searchParams }: { params: 
         {company.entityId && <Link href={`/books/${company.entityId}`} className="btn-secondary">Books</Link>}
         {company.entityId && <Link href={`/tax/${company.entityId}`} className="btn-secondary">Tax</Link>}
         {write && <Link href={`/clients/companies/${id}/edit`} className="btn-primary">Edit</Link>}
+        {write && <Link href={`/clients/companies/${id}/delete`} className="btn-ghost !text-red-700 hover:!bg-red-50">Delete…</Link>}
       </>}>
       {!client && (sp.error ? <div className="mb-4"><Notice tone="red">{sp.error}</Notice></div> : sp.ok ? <div className="mb-4"><Notice tone="green">{sp.ok}</Notice></div> : null)}
       {/* Books created with the company (or in bulk) start with the default tax profile: say so for the first week, until it is changed. */}

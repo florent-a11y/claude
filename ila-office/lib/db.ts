@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Table, TableMap } from "./types";
-import { isAudited, recordAudit, recordAuditMany } from "./audit";
+import { isAudited, recordAudit, recordAuditMany, recordAuditRemoved } from "./audit";
 
 /**
  * Storage layer. Every table is a collection of JSON documents keyed by `id`.
@@ -318,6 +318,34 @@ export const db = {
       await writeTable(table, rows.filter((r) => (r as { id: string }).id !== id));
     });
     if (before) await recordAudit(table, before, null);
+  },
+
+  /**
+   * Removes many rows in a few round trips (the chart of accounts and the calendar of a set of books that is deleted
+   * empty). Ids that do not exist are ignored. Returns how many rows went; the audit trail gets one entry per row for
+   * a handful and one entry for a large batch, like `insertMany`.
+   */
+  async removeMany<T extends Table>(table: T, ids: string[]): Promise<number> {
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (unique.length === 0) return 0;
+    const client = sb();
+    let removed: Row<T>[] = [];
+    if (client) {
+      for (let i = 0; i < unique.length; i += 100) {
+        const { data, error } = await client.from(table).delete().in("id", unique.slice(i, i + 100)).select("data");
+        if (error) throw new Error(`${table} removeMany: ${error.message}`);
+        removed.push(...((data ?? []) as Array<{ data: Row<T> }>).map((r) => r.data));
+      }
+    } else {
+      const drop = new Set(unique);
+      await serialise(table, async () => {
+        const rows = await readTable<Row<T>>(table);
+        removed = rows.filter((r) => drop.has((r as { id: string }).id));
+        if (removed.length > 0) await writeTable(table, rows.filter((r) => !drop.has((r as { id: string }).id)));
+      });
+    }
+    await recordAuditRemoved(table, removed);
+    return removed.length;
   },
 
   async count<T extends Table>(table: T, where?: Partial<Row<T>>): Promise<number> {

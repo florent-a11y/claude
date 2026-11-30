@@ -75,6 +75,11 @@ export interface JournalEditOptions {
    * omitted every line counts as a bank line (the conservative choice).
    */
   bankAccountIds?: Iterable<string>;
+  /**
+   * The document that owns a generated entry rewrites it (an expense or deposit that was edited): the entry keeps
+   * its source, and the lines are taken as built, without inheriting details from the lines they replace.
+   */
+  generated?: boolean;
 }
 
 const LINE_EXTRAS = ["description", "currency", "fxAmount", "fxRate", "counterpartyId", "counterpartyName", "taxCode"] as const;
@@ -103,13 +108,19 @@ function normaliseEditedLines(lines: JournalLine[], previous: JournalLine[]): Jo
  * the entry cannot be edited or the input is invalid. Never mutates `entry`.
  */
 export function applyJournalEdit(entry: JournalEntry, input: JournalEditInput, meta: JournalEditMeta, opts: JournalEditOptions = {}): JournalEntry {
-  const problem = editProblem(entry);
-  if (problem) throw new Error(problem);
+  if (opts.generated) {
+    if (entry.status === "void") throw new Error("Voided entries cannot be edited");
+    if (input.source !== entry.source) throw new Error("A generated entry keeps its source.");
+  } else {
+    const problem = editProblem(entry);
+    if (problem) throw new Error(problem);
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error("Date is required (YYYY-MM-DD).");
   const memo = (input.memo ?? "").trim();
   if (!memo) throw new Error("Memo is required.");
-  if (!EDITABLE_SOURCES.includes(input.source)) throw new Error(`Source "${input.source}" is reserved for generated entries.`);
-  const lines = normaliseEditedLines(input.lines, entry.lines);
+  if (!opts.generated && !EDITABLE_SOURCES.includes(input.source)) throw new Error(`Source "${input.source}" is reserved for generated entries.`);
+  // A rewritten generated entry carries its own details: a payee that was removed must not come back from the old lines.
+  const lines = normaliseEditedLines(input.lines, opts.generated ? [] : entry.lines);
   const lineProblem = validateLines(lines);
   if (lineProblem) throw new Error(lineProblem);
 
@@ -131,15 +142,18 @@ export function applyJournalEdit(entry: JournalEntry, input: JournalEditInput, m
 /**
  * Edits a manual entry in place: the entry must belong to the entity, be editable (`editProblem`), and both its
  * current period and the new one must be open. The previous version is kept under `revisions`.
+ * `opts.generated`: called by the document that owns a generated entry (lib/money-moves.ts), never from the journal form.
  */
-export async function updateJournal(entityId: string, id: string, input: JournalEditInput, meta: { byUserId?: string; byName?: string; at?: string } = {}): Promise<JournalEntry> {
+export async function updateJournal(entityId: string, id: string, input: JournalEditInput, meta: { byUserId?: string; byName?: string; at?: string } = {}, opts: Pick<JournalEditOptions, "generated"> = {}): Promise<JournalEntry> {
   const entry = await db.get("journal_entries", id);
   if (!entry || entry.entityId !== entityId) throw new Error("Journal entry not found");
-  const problem = editProblem(entry);
-  if (problem) throw new Error(problem);
+  if (!opts.generated) {
+    const problem = editProblem(entry);
+    if (problem) throw new Error(problem);
+  }
   const [accounts, banks] = await Promise.all([db.list("accounts", { where: { entityId } }), db.list("bank_accounts", { where: { entityId } })]);
   const bankAccountIds = new Set([...accounts.filter((a) => a.subtype === "bank" || a.subtype === "cash").map((a) => a.id), ...banks.map((b) => b.accountId)]);
-  const next = applyJournalEdit(entry, input, { at: meta.at ?? new Date().toISOString(), byUserId: meta.byUserId, byName: meta.byName }, { bankAccountIds });
+  const next = applyJournalEdit(entry, input, { at: meta.at ?? new Date().toISOString(), byUserId: meta.byUserId, byName: meta.byName }, { bankAccountIds, generated: opts.generated });
   await assertPeriodOpen(entityId, entry.date);
   if (next.period !== entry.period) await assertPeriodOpen(entityId, next.date);
   // `bankCleared` is passed explicitly: db.update merges patches, so a missing key would keep the old ticks.
