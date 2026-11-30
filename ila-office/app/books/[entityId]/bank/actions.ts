@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { createBankAccount, transfer, matchBankTransaction, postBankTransaction, linkBankTransaction, setBankTransactionStatus, unmatchBankTransaction } from "@/lib/books";
 import { bool, num, str, rateOf } from "@/lib/util";
 import { updateBankAccountDetails } from "@/lib/bank-accounts";
+import { ALLOCATE_LIMIT, allocateBankLines } from "@/lib/bank-allocate-services";
 import { act, base } from "../shared";
 
 const bankSchema = z.object({
@@ -90,6 +91,24 @@ export async function postBankTxAction(entityId: string, bankAccountId: string, 
     const v = z.object({ counterAccountId: z.string().min(1, "Pick a counter account"), description: z.string().max(300).optional(), fxRate: z.number().min(0).optional(), counterpartyName: z.string().max(120).optional() }).parse({ counterAccountId: str(fd, "counterAccountId"), description: str(fd, "description"), fxRate: rateOf(fd, "fxRate") || undefined, counterpartyName: str(fd, "counterpartyName") });
     const j = await postBankTransaction(entityId, txId, v, user.id);
     return `${base(entityId)}/bank/${bankAccountId}?status=unmatched&ok=${encodeURIComponent(`${j.number} posted`)}`;
+  }, back);
+}
+
+/**
+ * "Book N ticked lines": every ticked statement line is booked to the account suggested for it (lib/bank-allocate.ts)
+ * and matched to its entry. Each tick box carries `<line id>|<account id>`.
+ */
+export async function allocateSuggestedAction(entityId: string, bankAccountId: string, fd: FormData) {
+  const back = `${base(entityId)}/bank/${bankAccountId}?status=unmatched`;
+  await act(entityId, async () => {
+    const user = await requirePermission("books:write");
+    const picks = fd.getAll("pick").map((v) => String(v).split("|")).filter((p) => p.length === 2 && p[0] && p[1]).map(([txId, accountId]) => ({ txId, accountId }));
+    if (picks.length === 0) throw new Error("Tick at least one line.");
+    const r = await allocateBankLines(entityId, bankAccountId, picks, user.id);
+    const left = picks.length > ALLOCATE_LIMIT ? ` ${picks.length - ALLOCATE_LIMIT} more were ticked: book them with a second click.` : "";
+    const failed = r.failed.length ? ` ${r.failed.length} could not be booked: ${r.failed.slice(0, 3).map((f) => f.message).join(" ")}${r.failed.length > 3 ? " …" : ""}` : "";
+    if (r.booked === 0) throw new Error(`No line was booked.${failed}`);
+    return `${back}&ok=${encodeURIComponent(`${r.booked} line${r.booked === 1 ? "" : "s"} booked to ${r.booked === 1 ? "its account" : "their accounts"} and matched.${failed}${left}`)}`;
   }, back);
 }
 

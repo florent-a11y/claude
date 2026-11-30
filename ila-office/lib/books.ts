@@ -184,6 +184,8 @@ export async function recordReceipt(entityId: string, input: ReceiptInput, userI
   const payment: Payment = {
     id: db.newId(), entityId, kind: "receipt", date: input.date, amount, currency: invoice.currency, fxRate, bankAccountId: bank.id, invoiceId: invoice.id, journalId: journal.id,
     bankTransactionId: input.bankTransactionId, reference: input.reference, method: input.method ?? "transfer", notes: input.notes, createdAt: new Date().toISOString(),
+    // The number of the payment receipt the client can be sent (lib/receipt.ts): RCP-2026-0001, per entity and year.
+    receiptNumber: await db.nextNumber(entityId, "RCP", new Date(input.date)),
   };
   await db.insert("payments", payment);
   const amountPaid = roundMoney(invoice.amountPaid + amount, invoice.currency);

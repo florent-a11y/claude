@@ -555,6 +555,10 @@ export interface Payment {
   method?: "transfer" | "cash" | "card" | "other";
   notes?: string;
   createdAt: string;
+  /** Receipts on an invoice: the number of the payment receipt given to the client (RCP-2026-0001), and when and to whom it was last emailed. */
+  receiptNumber?: string;
+  receiptSentAt?: string;
+  receiptSentTo?: string;
   /**
    * Money paid or received outside invoices and bills (bank charges, loan repayments, capital contributions,
    * interest income…): `kind` is "disbursement" (expense) or "receipt" (deposit) with no billId/invoiceId, the
