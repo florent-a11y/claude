@@ -1,18 +1,20 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
+import { requireUser, can } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { fmtDate, periodLabel, periodOf, todayISO } from "@/lib/dates";
 import { fmtMoney } from "@/lib/money";
 import { buildReconciliation } from "@/lib/reconciliation";
 import { Badge, Cols, Dash, EmptyState, TableCard } from "@/components/ui";
-import { base, requireEntity, type Params } from "../shared";
+import { ErrorNotice, base, first, requireEntity, type Params, type Search } from "../shared";
+import { MisnamedBanks } from "../bank/MisnamedBanks";
 
 export const dynamic = "force-dynamic";
 
 /** One line per bank account: where its reconciliation stands for the latest statement month. */
-export default async function ReconciliationIndex({ params }: { params: Params }) {
-  await requireUser();
+export default async function ReconciliationIndex({ params, searchParams }: { params: Params; searchParams: Search }) {
+  const user = await requireUser();
   const { entityId } = await params;
+  const sp = await searchParams;
   await requireEntity(entityId);
   const [banks, transactions, entries] = await Promise.all([
     db.list("bank_accounts", { where: { entityId } }),
@@ -30,6 +32,8 @@ export default async function ReconciliationIndex({ params }: { params: Params }
   });
   return (
     <div className="space-y-4 pb-8">
+      <ErrorNotice error={first(sp.error)} ok={first(sp.ok)} />
+      <MisnamedBanks entityId={entityId} writable={can(user, "books:write")} backTo={`${b}/reconciliation`} banks={rows.map((x) => ({ id: x.bank.id, name: x.bank.name, currency: x.bank.currency, lines: x.lines }))} />
       <p className="text-sm text-ink-500">Every month, each bank account's statement closing balance is reconciled with the books: import the statement (PDF e-statement, Excel or CSV), match its lines to invoices, bills or journals, list the ledger entries that have not reached the bank yet, and sign the month off.</p>
       {rows.length === 0 ? <EmptyState title="No bank account yet" hint="Add the bank accounts on the Bank tab, then import their statements." action={<Link href={`${b}/bank`} className="btn-primary">Bank accounts</Link>} /> : (
         <TableCard>

@@ -37,6 +37,20 @@ export async function updateBankAccountAction(entityId: string, bankAccountId: s
   }, to);
 }
 
+/**
+ * "Switch it to USD" on an account named for one currency and saved in another: only the currency changes, and only
+ * while no statement line is stored on the account (lib/bank-accounts.ts).
+ */
+export async function switchBankCurrencyAction(entityId: string, bankAccountId: string, currency: string, backTo: string) {
+  // The page to return to is one of this entity's own pages, whatever was sent.
+  const to = backTo.startsWith(`${base(entityId)}/`) ? backTo : `${base(entityId)}/bank`;
+  await act(entityId, async () => {
+    await requirePermission("books:write");
+    const bank = await updateBankAccountDetails(entityId, bankAccountId, { currency });
+    return `${to}?ok=${encodeURIComponent(`${bank.name} is now kept in ${bank.currency}. Import its statement again: the ${bank.currency} lines go to it.`)}`;
+  }, to);
+}
+
 export async function setBankActiveAction(entityId: string, bankAccountId: string, active: boolean) {
   const to = `${base(entityId)}/bank`;
   await act(entityId, async () => {

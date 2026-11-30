@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NEW_BANK, NEW_GL, SWITCH_PREFIX, canChangeBankCurrency, nextBankGlCode, planSections, suggestBankName, suggestGlAccount, type SectionBank } from "../lib/bank-sections";
+import { NEW_BANK, NEW_GL, SWITCH_PREFIX, canChangeBankCurrency, currenciesInName, misnamedCurrency, nextBankGlCode, planSections, suggestBankName, suggestGlAccount, type SectionBank } from "../lib/bank-sections";
 
 // One statement, several currencies: where each section goes by default. Invented accounts only.
 
@@ -69,10 +69,60 @@ test("an account named for the currency but saved in another one is offered, and
   assert.deepEqual(planSections({ USD: 3 }, [idr, { ...misnamed, lines: undefined }], idr)[0].convertible, []);
   // The name must carry the code as a word; the opened account is never switched away from its own currency.
   assert.deepEqual(planSections({ USD: 3 }, [idr, { id: "b-y", name: "Bank Contoh dana", currency: "IDR", active: true, lines: 0 }], idr)[0].target, NEW_BANK);
-  assert.deepEqual(planSections({ USD: 3 }, [{ ...idr, name: "Bank Contoh USD", lines: 0 }], { ...idr, name: "Bank Contoh USD", lines: 0 })[0].convertible, []);
   // Two misnamed accounts: the user chooses.
   assert.equal(planSections({ USD: 3 }, [idr, misnamed, { ...misnamed, id: "b-z", name: "Bank Lain USD" }], idr)[0].target, "");
   assert.equal(canChangeBankCurrency(0), true);
   assert.equal(canChangeBankCurrency(1), false);
   assert.equal(canChangeBankCurrency(undefined), false);
+});
+
+test("the currency a bank account is named for", () => {
+  assert.deepEqual(currenciesInName("OCBC - USD"), ["USD"]);
+  assert.deepEqual(currenciesInName("ocbc usd operating"), ["USD"]);
+  assert.deepEqual(currenciesInName("BANK OCBC - IDR"), ["IDR"]);
+  assert.deepEqual(currenciesInName("Bank Contoh (EUR)"), ["EUR"]);
+  assert.deepEqual(currenciesInName("Bank Contoh AUD/SGD"), ["SGD", "AUD"]);
+  assert.deepEqual(currenciesInName("Kas kecil"), []);
+  assert.deepEqual(currenciesInName("Bank Eureka"), [], "a code inside a longer word is not a currency");
+  assert.deepEqual(currenciesInName("Tabungan Mandiri"), []);
+  assert.equal(misnamedCurrency({ name: "OCBC - USD", currency: "IDR" }), "USD");
+  assert.equal(misnamedCurrency({ name: "OCBC - USD", currency: "usd" }), undefined, "named for the currency it is kept in");
+  assert.equal(misnamedCurrency({ name: "OCBC operating", currency: "IDR" }), undefined);
+  assert.equal(misnamedCurrency({ name: "OCBC IDR to USD sweep", currency: "IDR" }), undefined, "a name with several codes says nothing");
+});
+
+test("import opened from the account that was saved in the wrong currency: it takes the section it is named for", () => {
+  // The books as the team had them: "OCBC - IDR" with last month's lines, and "OCBC - USD" created with the default currency.
+  const idr: SectionBank = { id: "b-idr", name: "OCBC - IDR", currency: "IDR", active: true, lines: 12 };
+  const wrong: SectionBank = { id: "b-usd", name: "OCBC - USD", currency: "IDR", active: true, lines: 0 };
+  const plan = planSections({ IDR: 12, USD: 3, EUR: 2 }, [idr, wrong], wrong);
+  assert.deepEqual(plan.map((x) => x.currency), ["USD", "IDR", "EUR"], "the section the opened account stands for comes first");
+  const [usd, rupiah, eur] = plan;
+  assert.equal(usd.target, `${SWITCH_PREFIX}b-usd`, "the USD lines go to the opened account, switched to USD first");
+  assert.deepEqual(usd.convertible.map((b) => b.id), ["b-usd"]);
+  assert.equal(rupiah.target, "b-idr", "the IDR lines go to the IDR account, never to the one named USD");
+  assert.deepEqual(rupiah.candidates.map((b) => b.id), ["b-idr"], "which is not even offered for them");
+  assert.equal(eur.target, NEW_BANK);
+
+  // Opened from the IDR account instead, the same file gives the same destinations.
+  const fromIdr = planSections({ IDR: 12, USD: 3, EUR: 2 }, [idr, wrong], idr);
+  assert.deepEqual(Object.fromEntries(fromIdr.map((x) => [x.currency, x.target])), { IDR: "b-idr", USD: `${SWITCH_PREFIX}b-usd`, EUR: NEW_BANK });
+
+  // No other IDR account: the rupiah section gets a new one rather than landing on the account named USD.
+  assert.equal(planSections({ IDR: 12, USD: 3 }, [wrong], wrong).find((x) => x.currency === "IDR")!.target, NEW_BANK);
+  // Several IDR accounts: the user chooses.
+  assert.equal(planSections({ IDR: 12, USD: 3 }, [idr, { ...idr, id: "b-idr2", name: "OCBC - IDR 2" }, wrong], wrong).find((x) => x.currency === "IDR")!.target, "");
+
+  // The account keeps its currency when the file has no section in the currency it is named for…
+  const noUsd = planSections({ IDR: 12 }, [idr, wrong], wrong);
+  assert.deepEqual([noUsd[0].currency, noUsd[0].target], ["IDR", "b-usd"]);
+  // …when lines are already stored on it (they are in rupiah), or when they were not counted.
+  for (const lines of [4, undefined]) {
+    const kept = planSections({ IDR: 12, USD: 3 }, [idr, { ...wrong, lines }], { ...wrong, lines });
+    assert.deepEqual(Object.fromEntries(kept.map((x) => [x.currency, x.target])), { IDR: "b-usd", USD: NEW_BANK });
+  }
+  // A real USD account next to it: the USD lines still go to the opened account, which is named for them; the other stays an option.
+  const real: SectionBank = { id: "b-usd2", name: "OCBC USD giro", currency: "USD", active: true, lines: 0 };
+  const withReal = planSections({ IDR: 12, USD: 3 }, [idr, wrong, real], wrong)[0];
+  assert.deepEqual([withReal.currency, withReal.target, withReal.candidates.map((b) => b.id)], ["USD", `${SWITCH_PREFIX}b-usd`, ["b-usd2"]]);
 });
