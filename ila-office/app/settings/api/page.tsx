@@ -25,7 +25,7 @@ export default async function ApiAccess() {
       {!mail.configured && <div className="mb-4"><Notice>No mailbox is connected yet, so a key cannot send anything. Connect one under Settings, Email first.</Notice></div>}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="min-w-0 space-y-4">
-          <Card title="New key"><NewKeyForm action={createApiKeyAction} scopes={BOT_SCOPES.map((x) => ({ value: x, label: BOT_SCOPE_LABELS[x], hint: x === "admin" ? "Never reaches users and sign-in, API keys, the mailbox connection, deleting a company, or imports: those stay with people." : undefined }))} /></Card>
+          <Card title="New key"><NewKeyForm action={createApiKeyAction} scopes={BOT_SCOPES.map((x) => ({ value: x, label: BOT_SCOPE_LABELS[x], hint: x === "admin" ? "Never reaches users and sign-in, API keys, the mailbox connection or imports: those stay with people. It removes only what nothing depends on: never a client on a document, books with entries, or a bank account that was used." : undefined }))} /></Card>
           <Card title={`Keys (${views.filter((k) => !k.revokedAt).length} active)`}>
             {views.length === 0 ? <p className="text-sm text-ink-500">No key yet.</p> : (
               <CardTable>
@@ -50,7 +50,7 @@ export default async function ApiAccess() {
           <Card title="What a key can do">
             <ul className="list-disc space-y-1 pl-5 text-sm">{BOT_SCOPES.map((x) => <li key={x}>{BOT_SCOPE_LABELS[x]}.</li>)}</ul>
             <p className="mt-3 text-xs text-ink-500">
-              A key does only what was ticked when it was created. Whatever its permissions, it never reaches users and their sign-in, API keys, the mailbox connection, deleting a company or its books, or imports, and it cannot read passwords or other secrets.
+              A key does only what was ticked when it was created. Whatever its permissions, it never reaches users and their sign-in, API keys, the mailbox connection or imports, it deletes nothing that has history, and it cannot read passwords or other secrets.
               Limits per key and per hour: {SEND_LIMIT_PER_HOUR} documents sent, {WRITE_LIMIT_PER_HOUR} changes. Everything a key does is in the audit trail under its name{mail.configured ? `; documents go out from ${mail.from}` : ""}.
             </p>
           </Card>

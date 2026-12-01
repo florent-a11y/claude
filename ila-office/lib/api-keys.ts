@@ -25,16 +25,17 @@ export const API_KEY_PREFIX = "ila_";
  *   payments, expenses, deposits, transfers and journal entries, void or reverse them, sign a reconciliation off,
  *   run payroll, keep the tax calendar, withholding slips and VAT register, and keep the fixed asset register.
  * No permission reaches the controls that guard the installation itself: users and their sign-in, API keys, the
- * mailbox connection, deleting a company or its books, imports. Those stay with people.
+ * mailbox connection, imports, period locks. Those stay with people. Nothing with history is deleted through a key:
+ * a client on a document, books that hold entries and a bank account that was used are kept.
  */
 export const BOT_SCOPES = ["send", "read", "clients", "reconcile", "admin"] as const;
 export type BotScope = (typeof BOT_SCOPES)[number];
 export const BOT_SCOPE_LABELS: Record<BotScope, string> = {
   send: "Send invoices and payment receipts to clients",
   read: "Read everything: clients, books, bank, tax, payroll and the reports of every company",
-  clients: "Create clients",
+  clients: "Create clients, one at a time or many at once",
   reconcile: "Do bank reconciliation: book statement lines and match them to invoices and bills",
-  admin: "Work like an administrator: all of the above, plus invoices, bills, payments, expenses, deposits, transfers, journal entries, voiding, signing reconciliations off, payroll, tax filings and fixed assets",
+  admin: "Work like an administrator: all of the above, plus invoices, bills, payments, expenses, deposits, transfers, journal entries, voiding, signing reconciliations off, payroll, tax filings, fixed assets, recurring invoices, and merging or removing duplicate clients",
 };
 const SETTING_PREFIX = "api-key:";
 /** Documents one key may send in any 60 minutes. */
@@ -138,11 +139,18 @@ export async function countSend(id: string, now = Date.now()): Promise<void> {
   await store({ ...k, sends: [...recent, new Date(now).toISOString()], lastUsedAt: new Date(now).toISOString() });
 }
 
-/** Counts one change made by the key; throws when the key has made its share for the hour. */
-export async function countWrite(id: string, now = Date.now()): Promise<void> {
+/**
+ * Counts a change made by the key; throws when the key has made its share for the hour. A call that creates many
+ * records at once counts for more than one (`weight`), so a bulk tool is not a way around the limit.
+ */
+export async function countWrite(id: string, now = Date.now(), weight = 1): Promise<void> {
   const k = (await listApiKeys()).find((x) => x.id === id);
   if (!k || k.revokedAt) throw new ApiLimitError("This key no longer works.");
   const recent = withinHour(k.writes, now);
-  if (recent.length >= WRITE_LIMIT_PER_HOUR) throw new ApiLimitError(`This key has made ${WRITE_LIMIT_PER_HOUR} changes in the last hour, which is its limit. Try again later.`);
-  await store({ ...k, writes: [...recent, new Date(now).toISOString()], lastUsedAt: new Date(now).toISOString() });
+  const w = Math.max(1, Math.ceil(weight));
+  if (recent.length + w > WRITE_LIMIT_PER_HOUR) throw new ApiLimitError(recent.length >= WRITE_LIMIT_PER_HOUR || w === 1
+    ? `This key has made ${WRITE_LIMIT_PER_HOUR} changes in the last hour, which is its limit. Try again later.`
+    : `This call counts as ${w} changes and this key has ${WRITE_LIMIT_PER_HOUR - recent.length} left of its ${WRITE_LIMIT_PER_HOUR} for the hour. Send fewer at once, or try again later.`);
+  const at = new Date(now).toISOString();
+  await store({ ...k, writes: [...recent, ...Array.from({ length: w }, () => at)], lastUsedAt: at });
 }

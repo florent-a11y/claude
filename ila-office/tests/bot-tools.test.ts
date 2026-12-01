@@ -74,12 +74,12 @@ before(async () => {
 after(() => rmSync(DIR, { recursive: true, force: true }));
 
 test("a key sees and can call only the tools of its permissions", async () => {
-  assert.deepEqual(names(sendKey), ["read_guide", "list_companies", "list_invoices", "list_receipts", "send_invoice", "send_receipt"]);
+  assert.deepEqual(names(sendKey), ["read_guide", "list_companies", "list_invoices", "list_receipts", "send_invoice", "send_receipt", "mail_identity"]);
   assert.deepEqual(names({ scopes: undefined }), names(sendKey), "a key made before permissions existed sends, and nothing more");
   const reading = T.toolsFor(readKey);
   assert.ok(reading.length >= 9 && reading.every((t) => !t.write && !t.name.startsWith("send_")), "a reading key changes nothing and sends nothing");
   assert.deepEqual(names(recKey).filter((n) => !names(readKey).includes(n)), ["book_bank_lines", "match_bank_line", "exclude_bank_line"]);
-  assert.deepEqual(names(clientKey), ["read_guide", "create_client"]);
+  assert.deepEqual(names(clientKey), ["read_guide", "create_client", "create_clients"]);
   assert.equal(names(admin).length, T.BOT_TOOLS.length, "an administrator key has every tool");
   assert.deepEqual(admin.scopes, [...K.BOT_SCOPES], "and is stored with every permission spelled out");
   assert.deepEqual([admin.anyRecipient, adminWide.anyRecipient], [false, true]);
@@ -88,9 +88,9 @@ test("a key sees and can call only the tools of its permissions", async () => {
     assert.ok(!names(recKey).includes(need) && !names(readKey).includes(need), `${need} is for an administrator key only`);
   }
   // Nothing that guards the installation is a tool, whatever the key.
-  assert.deepEqual(names(admin).filter((n) => /user|password|key|mail|import|lock|delete_(company|client|books|entity|bank)/i.test(n)), []);
-  // What a key deletes: a draft, or a row it could have added by hand. Never a record of the books.
-  assert.deepEqual(names(admin).filter((n) => /delete|remove/.test(n)), ["delete_payroll_draft", "delete_withholding_slip", "delete_vat_entry", "remove_asset"]);
+  assert.deepEqual(names(admin).filter((n) => /user|password|api_?key|mail_(?!identity)|set_.*mail|import|lock|delete_(company|books|entity)/i.test(n)), []);
+  // What a key deletes: a draft, a row it could have added by hand, or a record nothing depends on. Never history (tests/bot-tools-clients.test.ts).
+  assert.deepEqual(names(admin).filter((n) => /delete|remove/.test(n)), ["delete_payroll_draft", "delete_withholding_slip", "delete_vat_entry", "remove_asset", "delete_client", "remove_bank_account", "delete_recurring"]);
 
   await assert.rejects(call(readKey, "create_client", { name: "PT Tidak Boleh" }), refusal(403, /may not use create_client/));
   await assert.rejects(call(sendKey, "search_records", { kind: "clients" }), refusal(403, /may not use search_records/));
