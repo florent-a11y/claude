@@ -18,8 +18,11 @@
  * slips, the VAT register, the fixed asset register and transfers between bank accounts. Every tool goes through the same services as the pages, so the same rules hold: a
  * locked period refuses, an entry must balance, a paid invoice is not voided before its receipts.
  *
- * What no key reaches: users and their sign-in, API keys, the mailbox connection, deleting a company or its books,
- * imports, period locks. Every change is counted against the key's hourly limit and written in the audit trail under
+ * And, in lib/bot-tools-clients.ts and lib/bot-tools-recurring.ts: many clients at once, duplicates found and merged,
+ * a client or a bank account nothing depends on removed, and recurring invoices.
+ *
+ * What no key reaches: users and their sign-in, API keys, the mailbox connection, imports, period locks, and deleting
+ * anything that has history (a client on a document, books that hold entries, a bank account that was used). Every change is counted against the key's hourly limit and written in the audit trail under
  * its name.
  */
 import { z } from "zod";
@@ -27,7 +30,9 @@ import { db } from "./db";
 import { ApiLimitError, BOT_SCOPE_LABELS, countWrite, scopesOf, type ApiKey } from "./api-keys";
 import { allocateBankLines, suggestForBank } from "./bank-allocate-services";
 import { company, day, limit, linkBanks, lower, oneAccount, oneBank, oneBill, oneEntity, oneInvoice, rateOn, tool, type BotTool, type Key } from "./bot-kit";
+import { CLIENT_TOOLS, clientShape } from "./bot-tools-clients";
 import { OFFICE_TOOLS } from "./bot-tools-office";
+import { RECURRING_TOOLS } from "./bot-tools-recurring";
 import { BotError, botListInvoices, botListReceipts, botSendInvoice, botSendReceipt } from "./bot-api";
 import { afterJournalVoided, autoRegisterAssets, registerNote } from "./asset-auto";
 import { BooksError, createBankAccount, createBill, createInvoice, entityAccounts, entityEntries, linkBankTransaction, matchBankTransaction, postBill, postInvoice, recordDisbursement, recordReceipt, setBankTransactionStatus, unmatchBankTransaction, voidBill, voidInvoice, voidPayment } from "./books";
@@ -256,16 +261,11 @@ export const BOT_TOOLS: BotTool<never>[] = [
   }),
   tool({
     name: "create_client", scopes: ["clients"], write: true,
-    description: "Creates a client company in the directory, with its primary contact when given. A contact entered this way is marked as entered by the key: documents go to its address once a person has confirmed it in ILA Office, unless the key may choose recipients. With `keepBooks` true its set of books is created too (standard chart of accounts, default tax profile), which needs `legalForm`. Refused when a client of that name exists: the answer gives the id of the existing one.",
-    input: z.object({
-      name: z.string().min(1).max(160), legalForm: z.enum(ENTITY_TYPES).optional().describe("pt_pma (foreign-owned PT), pt_pmdn (local PT), pt_perorangan, cv, hk_ltd, ph_opc, individual, other. Left out: recorded as a prospect."),
-      status: z.enum(["lead", "active", "inactive"]).optional(), country: z.string().length(2).optional().describe("Two-letter code; ID by default."), region: z.string().max(60).optional().describe("Bali, Lombok, Jakarta…"),
-      npwp: z.string().max(40).optional(), nib: z.string().max(40).optional(), address: z.string().max(400).optional(), notes: z.string().max(5000).optional(), tags: z.array(z.string().max(40)).max(12).optional(),
-      contact: z.object({ firstName: z.string().min(1).max(80), lastName: z.string().max(80).optional(), email: z.string().max(254).optional(), phone: z.string().max(40).optional() }).optional(),
-      keepBooks: z.boolean().optional(),
-    }),
+    description: "Creates a client company in the directory, with its primary contact when given. A contact entered this way is marked as entered by the key: documents go to its address once a person has confirmed it in ILA Office, unless the key may choose recipients. With `keepBooks` true its set of books is created too (standard chart of accounts, default tax profile), which needs `legalForm`. Refused when a client of that name, or the same QuickBooks customer, exists: the answer gives the id of the existing one. For many clients at once, use create_clients.",
+    input: z.object({ ...clientShape, keepBooks: z.boolean().optional() }),
     run: async (key, i) => {
-      const made = await createClient(i, { name: `${key.label} (API key)`, apiKey: true });
+      const { quickBooksId, ...client } = i;
+      const made = await createClient({ ...client, qboCustomerId: quickBooksId }, { name: `${key.label} (API key)`, apiKey: true });
       return { created: true, client: { id: made.company.id, name: made.company.name, legalForm: made.company.type, status: made.company.status }, contact: made.contact ? { id: made.contact.id, name: `${made.contact.firstName} ${made.contact.lastName}`.trim(), alreadyExisted: !made.contactCreated } : undefined, books: made.books ? { id: made.books.id, name: made.books.name, alreadyExisted: !made.booksCreated } : undefined };
     },
   }),
@@ -589,6 +589,10 @@ export const BOT_TOOLS: BotTool<never>[] = [
   }),
   // ----- Payroll, tax filings, fixed assets, transfers (lib/bot-tools-office.ts) -----
   ...(OFFICE_TOOLS as unknown as BotTool<unknown>[]),
+  // ----- The client directory in bulk, duplicates, an unused bank account, the mail identity (lib/bot-tools-clients.ts) -----
+  ...(CLIENT_TOOLS as unknown as BotTool<unknown>[]),
+  // ----- Recurring invoices (lib/bot-tools-recurring.ts) -----
+  ...(RECURRING_TOOLS as unknown as BotTool<unknown>[]),
 ] as unknown as BotTool<never>[];
 
 // ---------- Serving them ----------
@@ -611,7 +615,7 @@ export async function callTool(key: Key, name: string, args: unknown): Promise<u
   const mine = scopesOf(key);
   if (!t.scopes.some((s) => mine.includes(s))) throw new BotError(`This key may not use ${t.name}. It was created to: ${mine.map((s) => BOT_SCOPE_LABELS[s].toLowerCase()).join("; ")}. An administrator can create a key with more under Settings, API access.`, 403);
   const input = t.input.parse(args ?? {});
-  if (t.write) { try { await countWrite(key.id); } catch (e) { if (e instanceof ApiLimitError) throw new BotError(e.message, 429); throw e; } }
+  if (t.write) { try { await countWrite(key.id, Date.now(), t.weight?.(input as never) ?? 1); } catch (e) { if (e instanceof ApiLimitError) throw new BotError(e.message, 429); throw e; } }
   try {
     return await t.run(key, input);
   } catch (e) {

@@ -18,6 +18,7 @@ export interface BotTool<I = unknown> {
   /** The key needs one of these permissions. */ scopes: BotScope[];
   /** Changes something: counted against the key's hourly limit. */ write?: boolean;
   /** Undoes or cancels something already in the books. */ destructive?: boolean;
+  /** How many changes one call counts for against the hourly limit (1 when absent): a bulk tool weighs its batch. */ weight?: (input: I) => number;
   input: z.ZodType<I>;
   run: (key: Key, input: I) => Promise<unknown>;
 }

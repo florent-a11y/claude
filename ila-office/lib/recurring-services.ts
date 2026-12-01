@@ -18,7 +18,7 @@ import { assertPeriodOpen, postJournal } from "./posting";
 import { accountById } from "./ledger";
 import { getFxRate } from "./fx";
 import { addDays, todayISO } from "./dates";
-import { advance, dayOfMonthOf, isEnded, occurrencesDue, payloadOf, RECURRING_FREQUENCIES, type RecurringDraft } from "./recurring";
+import { advance, dayOfMonthOf, isEnded, occurrencesDue, payloadOf, RECURRING_FREQUENCIES, type InvoicePayload, type RecurringDraft } from "./recurring";
 import type { JournalLine, RecurringRun, RecurringTemplate } from "./types";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -91,6 +91,17 @@ export async function updateTemplate(entityId: string, id: string, fields: Parti
     updatedAt: new Date().toISOString(),
   };
   return (await db.update("recurring_templates", id, patch))!;
+}
+
+/**
+ * Replaces what an invoice template repeats (customer, lines, discount, notes): a price that changes at renewal, a
+ * line added. The schedule and the documents already created are untouched; the next occurrence uses the new content.
+ */
+export async function updateInvoiceTemplatePayload(entityId: string, id: string, payload: InvoicePayload): Promise<RecurringTemplate> {
+  const t = await getTemplate(entityId, id);
+  if (t.kind !== "invoice") throw new BooksError("Only a recurring invoice has lines to change here.");
+  if (payload.lines.length === 0) throw new BooksError("A recurring invoice needs at least one line.");
+  return (await db.update("recurring_templates", id, { payload, updatedAt: new Date().toISOString() }))!;
 }
 
 /** Pause stops the cron; resume keeps the next date, so occurrences skipped while paused are created on the next run. */
