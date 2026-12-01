@@ -182,7 +182,7 @@ test("the door: no key, a bad body, the hourly limit, no mailbox", async () => {
   assert.deepEqual([crash.status, await crash.json()], [500, { error: "The request could not be completed." }], "nothing internal is told to the caller");
   await assert.rejects(H.bodyOf(new Request("http://localhost/x", { method: "POST", body: "not json" })), refusal(400, /must be JSON/));
   const api = H.botOpenApi("https://office.example.test");
-  assert.deepEqual(Object.keys(api.paths), ["/api/bot/invoices", "/api/bot/invoices/send", "/api/bot/receipts", "/api/bot/receipts/send", "/api/bot/tools", "/api/bot/tools/{name}", "/api/bot/mcp"]);
+  assert.deepEqual(Object.keys(api.paths), ["/api/bot/invoices", "/api/bot/invoices/send", "/api/bot/receipts", "/api/bot/receipts/send", "/api/bot/tools", "/api/bot/tools/{name}", "/api/bot/guide", "/api/bot/mcp"]);
   assert.equal(api.servers[0].url, "https://office.example.test");
 
   // The hourly limit.

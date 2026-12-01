@@ -116,6 +116,13 @@ async function rowsOf(name: Readable, company?: string): Promise<Row[]> {
 
 export const BOT_TOOLS: BotTool<never>[] = [
   tool({
+    name: "read_guide", scopes: ["send", "read", "clients", "reconcile", "admin"],
+    description: "How to work in ILA Office: the rules that always apply, the conventions (companies, dates, amounts, accounts), the steps of each job this key can do, what stays with people, and the list of tools. Read it once before the first change of a conversation, and again when unsure how a job is done.",
+    input: z.object({}),
+    // Loaded when called: the guide lists the tools, so it cannot be imported where they are defined.
+    run: async (key) => ({ format: "markdown", guide: (await import("./bot-guide")).botGuide(key) }),
+  }),
+  tool({
     name: "list_companies", scopes: ["read", "reconcile", "send"],
     description: "The companies whose books ILA Office keeps, with their id, legal form and base currency. Other tools take one of these names or ids as `company`.",
     input: z.object({ search: z.string().max(100).optional().describe("Part of the name.") }),

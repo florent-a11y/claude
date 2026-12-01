@@ -29,8 +29,8 @@ export default async function ApiAccess() {
           <Card title={`Keys (${views.filter((k) => !k.revokedAt).length} active)`}>
             {views.length === 0 ? <p className="text-sm text-ink-500">No key yet.</p> : (
               <CardTable>
-                <table className="table table-data min-w-[590px]" data-testid="api-keys">
-                  <Cols widths={[undefined, 128, 128, 84, 68]} />
+                <table className="table table-data min-w-[610px]" data-testid="api-keys">
+                  <Cols widths={[undefined, 124, 124, 78, 112]} />
                   <thead><tr><th>Key</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr></thead>
                   <tbody>{views.map((k) => (
                     <tr key={k.id} className={k.revokedAt ? "row-muted" : ""}>
@@ -38,7 +38,7 @@ export default async function ApiAccess() {
                       <td className="text-xs">{fmtDateTime(k.createdAt)}<span className="cell-sub">{k.createdByName ?? ""}</span></td>
                       <td className="text-xs">{k.lastUsedAt ? fmtDateTime(k.lastUsedAt) : <Dash />}<span className="cell-sub">{[k.sentLastHour ? `${k.sentLastHour} sent` : "", k.changedLastHour ? `${k.changedLastHour} changes` : ""].filter(Boolean).join(", ")}{k.sentLastHour || k.changedLastHour ? " in the last hour" : ""}</span></td>
                       <td>{k.revokedAt ? <Badge>revoked</Badge> : <Badge tone="green">active</Badge>}</td>
-                      <td className="text-right text-xs">{!k.revokedAt && <ConfirmForm action={revokeApiKeyAction.bind(null, k.id)} message={`Revoke the key "${k.label}"? Whatever uses it stops working at once.`}><button type="submit" className="text-red-600 underline">Revoke</button></ConfirmForm>}</td>
+                      <td className="text-right text-xs">{!k.revokedAt && <a href={`/settings/api/guide?key=${k.id}`} className="mr-3 underline">Guide</a>}{!k.revokedAt && <ConfirmForm action={revokeApiKeyAction.bind(null, k.id)} message={`Revoke the key "${k.label}"? Whatever uses it stops working at once.`}><button type="submit" className="text-red-600 underline">Revoke</button></ConfirmForm>}</td>
                     </tr>
                   ))}</tbody>
                 </table>
@@ -53,6 +53,11 @@ export default async function ApiAccess() {
               A key does only what was ticked when it was created. Whatever its permissions, it never reaches users and their sign-in, API keys, the mailbox connection, deleting a company or its books, or imports, and it cannot read passwords or other secrets.
               Limits per key and per hour: {SEND_LIMIT_PER_HOUR} documents sent, {WRITE_LIMIT_PER_HOUR} changes. Everything a key does is in the audit trail under its name{mail.configured ? `; documents go out from ${mail.from}` : ""}.
             </p>
+          </Card>
+          <Card title="Guide for the bot">
+            <p className="text-sm">The working guide tells the assistant how to use ILA Office: the rules it must follow, the steps of each job, what it must leave to people, and its tools. Give it to the bot as its instructions (its system prompt).</p>
+            <p className="mt-3"><a href="/settings/api/guide" className="btn-secondary" data-testid="guide-download">Download the guide</a></p>
+            <p className="mt-3 text-xs text-ink-500">This one is for a key that works like an administrator and sends to the address on record. For another key, use “Guide” on its line below: the guide then covers only what that key may do. It always lists the tools as they are today, so download it again after an update. The bot can also read its own copy at <span className="break-all font-mono">{origin}/api/bot/guide</span> or with the tool read_guide.</p>
           </Card>
           <Card title="For whoever sets up the bot (xAI / Grok)">
             <p className="text-sm">Every call carries the header <code className="font-mono text-xs">Authorization: Bearer &lt;key&gt;</code>. Two ways to connect, the same tools either way:</p>

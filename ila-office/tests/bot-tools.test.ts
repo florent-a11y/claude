@@ -74,12 +74,12 @@ before(async () => {
 after(() => rmSync(DIR, { recursive: true, force: true }));
 
 test("a key sees and can call only the tools of its permissions", async () => {
-  assert.deepEqual(names(sendKey), ["list_companies", "list_invoices", "list_receipts", "send_invoice", "send_receipt"]);
+  assert.deepEqual(names(sendKey), ["read_guide", "list_companies", "list_invoices", "list_receipts", "send_invoice", "send_receipt"]);
   assert.deepEqual(names({ scopes: undefined }), names(sendKey), "a key made before permissions existed sends, and nothing more");
   const reading = T.toolsFor(readKey);
   assert.ok(reading.length >= 9 && reading.every((t) => !t.write && !t.name.startsWith("send_")), "a reading key changes nothing and sends nothing");
   assert.deepEqual(names(recKey).filter((n) => !names(readKey).includes(n)), ["book_bank_lines", "match_bank_line", "exclude_bank_line"]);
-  assert.deepEqual(names(clientKey), ["create_client"]);
+  assert.deepEqual(names(clientKey), ["read_guide", "create_client"]);
   assert.equal(names(admin).length, T.BOT_TOOLS.length, "an administrator key has every tool");
   assert.deepEqual(admin.scopes, [...K.BOT_SCOPES], "and is stored with every permission spelled out");
   assert.deepEqual([admin.anyRecipient, adminWide.anyRecipient], [false, true]);
@@ -419,8 +419,8 @@ test("served over the Model Context Protocol: initialize, list, call, refusals",
 test("every route under /api/bot checks the key, and the middleware lets none be reached without a bearer header", () => {
   const root = path.join(__dirname, "..", "app", "api", "bot");
   const routes = (readdirSync(root, { recursive: true }) as string[]).filter((f) => f.endsWith("route.ts"));
-  assert.ok(routes.length >= 8, String(routes.length));
-  for (const f of routes) assert.match(readFileSync(path.join(root, f), "utf8"), /\bwithBot\(|\bhandleMcp\(/, `${f} authenticates the caller`);
+  assert.ok(routes.length >= 9, String(routes.length));
+  for (const f of routes) assert.match(readFileSync(path.join(root, f), "utf8"), /\bwithBot\(|\bhandleMcp\(|\bhandleGuide\(/, `${f} authenticates the caller`);
   const middleware = readFileSync(path.join(__dirname, "..", "middleware.ts"), "utf8");
   const rule = middleware.slice(middleware.indexOf('if (path.startsWith("/api/bot/")) {'));
   assert.match(rule.slice(0, 600), /startsWith\("Bearer "\)\) return NextResponse\.next\(\);\s+return NextResponse\.json\(\{ error: [^}]+\}, \{ status: 401, headers: \{ "www-authenticate": "Bearer"/);
