@@ -1,7 +1,7 @@
 import { db } from "./db";
 import { postJournal } from "./posting";
 import { computePayroll, payrollJournalLines, type LineOverride } from "./payroll";
-import { createAccount } from "./books";
+import { BooksError, createAccount } from "./books";
 import { findByTag } from "./balances";
 import type { PayrollRun } from "./types";
 
@@ -18,9 +18,9 @@ export async function previewRun(entityId: string, period: string, overrides: Re
 
 export async function createRun(entityId: string, period: string, payDate: string, overrides: Record<string, LineOverride> = {}): Promise<PayrollRun> {
   const exists = await db.list("payroll_runs", { where: { entityId, period } });
-  if (exists.length) throw new Error(`A payroll run for ${period} already exists.`);
+  if (exists.length) throw new BooksError(`A payroll run for ${period} already exists.`);
   const { lines, totals } = await previewRun(entityId, period, overrides);
-  if (lines.length === 0) throw new Error("No active employee for this period. Add employees first.");
+  if (lines.length === 0) throw new BooksError("No active employee for this period. Add employees first.");
   const now = new Date().toISOString();
   const run: PayrollRun = { id: db.newId(), entityId, period, payDate, lines, totals, status: "draft", createdAt: now };
   await db.insert("payroll_runs", run);
@@ -29,17 +29,17 @@ export async function createRun(entityId: string, period: string, payDate: strin
 
 export async function recalculateRun(runId: string, overrides: Record<string, LineOverride>, payDate?: string): Promise<PayrollRun> {
   const run = await db.get("payroll_runs", runId);
-  if (!run) throw new Error("Payroll run not found");
-  if (run.status !== "draft") throw new Error("Only draft runs can be recalculated");
+  if (!run) throw new BooksError("Payroll run not found");
+  if (run.status !== "draft") throw new BooksError("Only draft runs can be recalculated");
   const { lines, totals } = await previewRun(run.entityId, run.period, overrides);
   const updated = await db.update("payroll_runs", runId, { lines, totals, payDate: payDate ?? run.payDate, updatedAt: new Date().toISOString() });
   return updated!;
 }
 
-export async function approveRun(runId: string, userId: string): Promise<PayrollRun> {
+export async function approveRun(runId: string, userId?: string, byName?: string): Promise<PayrollRun> {
   const run = await db.get("payroll_runs", runId);
-  if (!run) throw new Error("Payroll run not found");
-  if (run.status !== "draft") throw new Error("Run is already approved");
+  if (!run) throw new BooksError("Payroll run not found");
+  if (run.status !== "draft") throw new BooksError("Run is already approved");
   let accounts = await db.list("accounts", { where: { entityId: run.entityId } });
   // Nett-method runs post the company-borne tax to a non-deductible expense account; books opened before this
   // option existed do not have it, so create the template row on first use.
@@ -51,7 +51,7 @@ export async function approveRun(runId: string, userId: string): Promise<Payroll
   const lines = payrollJournalLines(run, accounts);
   const entry = await postJournal(run.entityId, { date: run.payDate, memo: `Payroll ${run.period}`, source: "payroll", sourceId: run.id, lines, createdByUserId: userId });
   const now = new Date().toISOString();
-  const updated = await db.update("payroll_runs", runId, { status: "approved", journalId: entry.id, approvedByUserId: userId, approvedAt: now, updatedAt: now });
+  const updated = await db.update("payroll_runs", runId, { status: "approved", journalId: entry.id, approvedByUserId: userId, approvedByName: userId ? undefined : byName, approvedAt: now, updatedAt: now });
   // Best effort: carry the amounts into the compliance calendar when the rows exist.
   const payrollObl = await db.get("tax_obligations", `${run.entityId}:payroll:${run.period}`);
   if (payrollObl) await db.update("tax_obligations", payrollObl.id, { amount: run.totals.netPay, updatedAt: now });
@@ -64,8 +64,8 @@ export async function approveRun(runId: string, userId: string): Promise<Payroll
 
 export async function markRunPaid(runId: string): Promise<PayrollRun> {
   const run = await db.get("payroll_runs", runId);
-  if (!run) throw new Error("Payroll run not found");
-  if (run.status !== "approved") throw new Error("Approve the run before marking it paid");
+  if (!run) throw new BooksError("Payroll run not found");
+  if (run.status !== "approved") throw new BooksError("Approve the run before marking it paid");
   const now = new Date().toISOString();
   return (await db.update("payroll_runs", runId, { status: "paid", paidAt: now, updatedAt: now }))!;
 }
@@ -73,6 +73,6 @@ export async function markRunPaid(runId: string): Promise<PayrollRun> {
 export async function deleteDraftRun(runId: string): Promise<void> {
   const run = await db.get("payroll_runs", runId);
   if (!run) return;
-  if (run.status !== "draft") throw new Error("Only draft runs can be deleted");
+  if (run.status !== "draft") throw new BooksError("Only draft runs can be deleted");
   await db.remove("payroll_runs", runId);
 }

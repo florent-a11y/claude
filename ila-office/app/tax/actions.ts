@@ -4,10 +4,9 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { todayISO } from "@/lib/dates";
 import { OBLIGATION_STATUSES, type VatTransaction, type WithholdingSlip } from "@/lib/types";
 import { bool, num, str } from "@/lib/util";
-import { createSlip, ensureObligations, ensureObligationsForAll } from "@/lib/tax/services";
+import { createSlip, ensureObligations, ensureObligationsForAll, updateObligation as saveObligation } from "@/lib/tax/services";
 import { withholdingObject } from "@/lib/tax/withholding";
 
 const yearSchema = z.number().int().min(2020).max(2100);
@@ -48,13 +47,8 @@ export async function updateObligation(id: string, fd: FormData) {
     status: str(fd, "status"), amount: str(fd, "amount") === undefined ? undefined : num(fd, "amount"), ntpn: str(fd, "ntpn"), notes: str(fd, "notes"),
     assigneeUserId: str(fd, "assigneeUserId"), paidAt: str(fd, "paidAt"), reportedAt: str(fd, "reportedAt"),
   });
-  const today = todayISO();
-  await db.update("tax_obligations", id, {
-    status: v.status, amount: v.amount, ntpn: v.ntpn, notes: v.notes, assigneeUserId: v.assigneeUserId,
-    paidAt: v.paidAt ?? (v.status === "paid" || v.status === "reported" ? current.paidAt ?? today : current.paidAt),
-    reportedAt: v.reportedAt ?? (v.status === "reported" ? current.reportedAt ?? today : current.reportedAt),
-    updatedAt: new Date().toISOString(),
-  });
+  // Every field of the form is written: one left empty is cleared.
+  await saveObligation(id, { status: v.status, amount: v.amount, ntpn: v.ntpn, notes: v.notes, assigneeUserId: v.assigneeUserId, paidAt: v.paidAt, reportedAt: v.reportedAt });
   revalidatePath(`/tax/${current.entityId}`);
   revalidatePath("/tax");
   const back = str(fd, "back");

@@ -14,7 +14,8 @@
  * Changing follows the permission. `clients` creates a client; `reconcile` books a bank statement line to an account
  * or matches it to an invoice or a bill. `admin` adds the bookkeeping an administrator does by hand: invoices and
  * bills (draft, post, void), payments on them, expenses and deposits, journal entries, undoing a match, and signing a
- * month's reconciliation off. Every tool goes through the same services as the pages, so the same rules hold: a
+ * month's reconciliation off; and, in lib/bot-tools-office.ts, payroll, the tax calendar and its filings, withholding
+ * slips, the VAT register, the fixed asset register and transfers between bank accounts. Every tool goes through the same services as the pages, so the same rules hold: a
  * locked period refuses, an entry must balance, a paid invoice is not voided before its receipts.
  *
  * What no key reaches: users and their sign-in, API keys, the mailbox connection, deleting a company or its books,
@@ -23,12 +24,13 @@
  */
 import { z } from "zod";
 import { db } from "./db";
-import { ApiLimitError, BOT_SCOPE_LABELS, countWrite, hasScope, scopesOf, type ApiKey, type BotScope } from "./api-keys";
-import { linkChartBanks } from "./bank-accounts";
+import { ApiLimitError, BOT_SCOPE_LABELS, countWrite, scopesOf, type ApiKey } from "./api-keys";
 import { allocateBankLines, suggestForBank } from "./bank-allocate-services";
+import { company, day, limit, linkBanks, lower, oneAccount, oneBank, oneBill, oneEntity, oneInvoice, rateOn, tool, type BotTool, type Key } from "./bot-kit";
+import { OFFICE_TOOLS } from "./bot-tools-office";
 import { BotError, botListInvoices, botListReceipts, botSendInvoice, botSendReceipt } from "./bot-api";
 import { afterJournalVoided, autoRegisterAssets, registerNote } from "./asset-auto";
-import { BooksError, createBankAccount, createBill, createInvoice, entityAccounts, entityEntries, matchBankTransaction, postBill, postInvoice, recordDisbursement, recordReceipt, setBankTransactionStatus, unmatchBankTransaction, voidBill, voidInvoice, voidPayment } from "./books";
+import { BooksError, createBankAccount, createBill, createInvoice, entityAccounts, entityEntries, linkBankTransaction, matchBankTransaction, postBill, postInvoice, recordDisbursement, recordReceipt, setBankTransactionStatus, unmatchBankTransaction, voidBill, voidInvoice, voidPayment } from "./books";
 import { ClientError, createClient } from "./clients";
 import { periodOf, todayISO } from "./dates";
 import { getFxRate } from "./fx";
@@ -39,97 +41,9 @@ import { PostingError, editProblem, postJournal, voidJournal } from "./posting";
 import { buildReconciliation } from "./reconciliation";
 import { signOffReconciliation } from "./reconciliation-services";
 import { fullName } from "./util";
-import { ENTITY_TYPES, type Account, type BankAccount, type Bill, type Entity, type Invoice, type JournalLine, type Table } from "./types";
+import { ENTITY_TYPES, type Bill, type Invoice, type JournalLine, type Table } from "./types";
 
-type Key = Pick<ApiKey, "id" | "label" | "anyRecipient" | "scopes">;
-
-export interface BotTool<I = unknown> {
-  name: string; description: string;
-  /** The key needs one of these permissions. */ scopes: BotScope[];
-  /** Changes something: counted against the key's hourly limit. */ write?: boolean;
-  /** Undoes or cancels something already in the books. */ destructive?: boolean;
-  input: z.ZodType<I>;
-  run: (key: Key, input: I) => Promise<unknown>;
-}
-const tool = <I>(t: BotTool<I>): BotTool<I> => t;
-
-// ---------- Finding what the model names ----------
-
-const lower = (s: string | undefined) => (s ?? "").trim().toLowerCase();
-
-/** The one company (set of books) a name or id points at. */
-async function oneEntity(ref: string): Promise<Entity> {
-  const wanted = lower(ref);
-  if (!wanted) throw new BotError(`Say which company: its name or id (see list_companies).`);
-  const all = await db.list("entities");
-  const exact = all.filter((e) => e.id === ref || lower(e.name) === wanted || lower(e.legalName) === wanted);
-  const found = exact.length ? exact : all.filter((e) => lower(e.name).includes(wanted) || lower(e.legalName).includes(wanted));
-  if (found.length === 0) throw new BotError(`No company "${ref}" has books in ILA Office (see list_companies).`, 404);
-  if (found.length > 1) throw new BotError(`"${ref}" fits several companies: ${found.map((e) => e.name).join(", ")}. Give the full name or the id.`, 409);
-  return found[0];
-}
-
-/**
- * Bank and cash accounts that exist only in the chart (a QuickBooks migration, an account added by hand) get their
- * bank record when a bookkeeper opens the Bank page (lib/bank-accounts.ts). A key that books does the same, so the
- * assistant sees every account without a person opening the page first. A key that only reads changes nothing.
- */
-async function linkBanks(key: Key, entity: Entity): Promise<void> {
-  if (hasScope(key, "reconcile")) await linkChartBanks(entity.id, { baseCurrency: entity.baseCurrency });
-}
-
-async function oneBank(key: Key, entity: Entity, ref: string): Promise<BankAccount> {
-  const wanted = lower(ref);
-  if (!wanted) throw new BotError(`Say which bank account: its name or id (see bank_accounts).`);
-  const find = async () => {
-    const all = (await db.list("bank_accounts", { where: { entityId: entity.id } })).filter((b) => b.active);
-    const exact = all.filter((b) => b.id === ref || lower(b.name) === wanted);
-    return exact.length ? exact : all.filter((b) => lower(b.name).includes(wanted));
-  };
-  let found = await find();
-  // Not there: it may exist in the chart only.
-  if (found.length === 0 && hasScope(key, "reconcile")) { await linkBanks(key, entity); found = await find(); }
-  if (found.length === 0) throw new BotError(`${entity.name} has no bank account "${ref}" (see bank_accounts).`, 404);
-  if (found.length > 1) throw new BotError(`"${ref}" fits several bank accounts: ${found.map((b) => b.name).join(", ")}.`, 409);
-  return found[0];
-}
-
-/** The account of a company's chart a code, an id or an exact name points at. Inactive accounts are refused. */
-function oneAccount(entity: Entity, accounts: Account[], ref: string): Account {
-  const wanted = lower(ref);
-  const exact = accounts.filter((a) => a.id === ref || lower(a.code) === wanted);
-  const found = exact.length ? exact : accounts.filter((a) => lower(a.name) === wanted);
-  if (found.length === 0) throw new BotError(`No account "${ref}" in the chart of ${entity.name}. Give its code (see search_records with kind accounts).`, 404);
-  if (found.length > 1) throw new BotError(`"${ref}" fits several accounts: ${found.map((a) => `${a.code} ${a.name}`).join(", ")}. Give the code.`, 409);
-  if (!found[0].active) throw new BotError(`Account ${found[0].code} ${found[0].name} is inactive.`, 409);
-  return found[0];
-}
-
-async function oneInvoice(entity: Entity, ref: string): Promise<Invoice> {
-  const wanted = lower(ref);
-  const found = await db.list("invoices", { where: (x) => x.entityId === entity.id && (x.id === ref || lower(x.number) === wanted) });
-  if (found.length !== 1) throw new BotError(`No invoice ${ref} in ${entity.name} (see list_invoices).`, 404);
-  return found[0];
-}
-
-async function oneBill(entity: Entity, ref: string): Promise<Bill> {
-  const wanted = lower(ref);
-  const mine = await db.list("bills", { where: { entityId: entity.id } });
-  const exact = mine.filter((x) => x.id === ref || lower(x.number) === wanted);
-  const found = exact.length ? exact : mine.filter((x) => x.status !== "void" && lower(x.vendorInvoiceNumber) === wanted);
-  if (found.length === 0) throw new BotError(`No bill ${ref} in ${entity.name} (see search_records with kind bills).`, 404);
-  if (found.length > 1) throw new BotError(`"${ref}" fits several bills: ${found.map((x) => x.number).join(", ")}. Give the bill number.`, 409);
-  return found[0];
-}
-
-/** IDR per 1 unit of a currency on a date: as given, else Bank Indonesia's rate. */
-async function rateOn(currency: string, date: string, given?: number): Promise<number> {
-  if (currency === "IDR") return 1;
-  if (given && given > 0) return given;
-  const rate = (await getFxRate(currency, date).catch(() => null))?.rate.mid;
-  if (!rate) throw new BotError(`No Bank Indonesia rate could be read for ${currency} on ${date}: give \`fxRate\` (IDR per 1 ${currency}).`, 422);
-  return rate;
-}
+export type { BotTool } from "./bot-kit";
 
 /** The customer of an invoice: a client or a person of the directory when the name or id is one, otherwise as given. */
 async function customerOf(ref: string, extra: { email?: string; npwp?: string; address?: string }): Promise<Invoice["customer"]> {
@@ -199,9 +113,6 @@ async function rowsOf(name: Readable, company?: string): Promise<Row[]> {
 
 // ---------- The tools ----------
 
-const company = z.string().min(1).max(200).describe("Company name or id, as given by list_companies.");
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Date, YYYY-MM-DD.");
-const limit = z.number().int().min(1).max(200).optional().describe("How many to return (25 by default, 200 at most).");
 
 export const BOT_TOOLS: BotTool<never>[] = [
   tool({
@@ -371,19 +282,29 @@ export const BOT_TOOLS: BotTool<never>[] = [
   }),
   tool({
     name: "match_bank_line", scopes: ["reconcile"], write: true,
-    description: "Matches one unmatched bank statement line to an open invoice (money in) or an open bill (money out): the receipt or the payment is recorded at the line's date and amount, and the document's balance goes down. Give `invoice` or `bill`, by number or id. See the `candidates` of bank_lines.",
-    input: z.object({ company, line: z.string().min(1).max(120).describe("Id of the statement line."), invoice: z.string().max(100).optional(), bill: z.string().max(100).optional() }),
+    description: "Matches one unmatched bank statement line to an open invoice (money in) or an open bill (money out): the receipt or the payment is recorded at the line's date and amount, and the document's balance goes down. Or to a journal entry that is already posted and moves that bank account (a payroll run, the other side of a transfer, an entry made by hand): nothing new is posted, the line is tied to it. Give one of `invoice`, `bill` or `entry`. See the `candidates` of bank_lines.",
+    input: z.object({ company, line: z.string().min(1).max(120).describe("Id of the statement line."), invoice: z.string().max(100).optional(), bill: z.string().max(100).optional(), entry: z.string().max(100).optional().describe("Journal entry number (JE-2026-0042) or id.") }),
     run: async (_key, i) => {
-      if (Boolean(i.invoice) === Boolean(i.bill)) throw new BotError("Give either `invoice` or `bill`.");
+      if ([i.invoice, i.bill, i.entry].filter(Boolean).length !== 1) throw new BotError("Give either `invoice`, `bill` or `entry`.");
       const e = await oneEntity(i.company);
       const tx = await db.get("bank_transactions", i.line);
       if (!tx || tx.entityId !== e.id) throw new BotError(`No statement line ${i.line} in ${e.name}.`, 404);
+      const bank = await db.get("bank_accounts", tx.bankAccountId);
+      if (i.entry) {
+        if (tx.status !== "unmatched") throw new BotError(`This statement line is already ${tx.status}.`, 409);
+        const wanted = lower(i.entry);
+        const found = await db.list("journal_entries", { where: (x) => x.entityId === e.id && (x.id === i.entry || lower(x.number) === wanted) });
+        if (found.length !== 1) throw new BotError(`No journal entry ${i.entry} in ${e.name}.`, 404);
+        if (found[0].status !== "posted") throw new BotError(`${found[0].number} is ${found[0].status}: a line is matched to a posted entry.`, 409);
+        if (!bank || !found[0].lines.some((l) => l.accountId === bank.accountId)) throw new BotError(`${found[0].number} does not move ${bank?.name ?? "this bank account"}: it cannot be the entry of this statement line.`, 409);
+        await linkBankTransaction(e.id, tx.id, found[0].id);
+        return { matched: true, company: e.name, line: tx.id, journalEntry: found[0].number, memo: found[0].memo };
+      }
       const ref = lower(i.invoice ?? i.bill);
       const doc = i.invoice
         ? (await db.list("invoices", { where: (x) => x.entityId === e.id && (x.id === i.invoice || lower(x.number) === ref) }))[0]
         : (await db.list("bills", { where: (x) => x.entityId === e.id && (x.id === i.bill || lower(x.number) === ref) }))[0];
       if (!doc) throw new BotError(`No ${i.invoice ? "invoice" : "bill"} ${i.invoice ?? i.bill} in ${e.name}.`, 404);
-      const bank = await db.get("bank_accounts", tx.bankAccountId);
       // A foreign-currency document paid into a foreign-currency account takes Bank Indonesia's rate of the line's date.
       const fxRate = bank && bank.currency !== "IDR" && doc.currency !== "IDR" ? (await getFxRate(doc.currency, tx.date).catch(() => null))?.rate.mid : undefined;
       const journal = await matchBankTransaction(e.id, tx.id, { type: i.invoice ? "invoice" : "bill", id: doc.id, fxRate });
@@ -618,7 +539,7 @@ export const BOT_TOOLS: BotTool<never>[] = [
   }),
   tool({
     name: "reverse_payment", scopes: ["admin"], write: true, destructive: true,
-    description: "Reverses a recorded payment: a receipt on an invoice, a payment of a bill, an expense or a deposit. Its journal entry is voided, the invoice or bill is outstanding again, and the bank statement line it was matched to is unmatched. Payments and their ids are found with search_records (kind payments) or list_receipts.",
+    description: "Reverses a recorded payment: a receipt on an invoice, a payment of a bill, an expense, a deposit, or a transfer between bank accounts. Its journal entry is voided, the invoice or bill is outstanding again, and the bank statement lines it was matched to are unmatched. Payments and their ids are found with search_records (kind payments) or list_receipts.",
     input: z.object({ company, payment: z.string().min(1).max(120).describe("The payment's id, or the receipt number (RCP-2026-0003).") }),
     run: async (_key, i) => {
       const e = await oneEntity(i.company);
@@ -626,9 +547,13 @@ export const BOT_TOOLS: BotTool<never>[] = [
       const found = await db.list("payments", { where: (x) => x.entityId === e.id && (x.id === i.payment || lower(x.receiptNumber) === wanted) });
       if (found.length !== 1) throw new BotError(`No payment ${i.payment} in ${e.name} (see search_records with kind payments).`, 404);
       const p = found[0];
-      if (p.kind === "transfer") throw new BotError("A transfer between two bank accounts is reversed in ILA Office, under Bank.", 409);
       if (p.status === "void") return { reversed: true, alreadyReversed: true, company: e.name, payment: p.id };
       await voidPayment(e.id, p.id);
+      // A transfer can carry a second statement line, linked to its entry from the other account: it is free again too.
+      if (p.kind === "transfer" && p.journalId) {
+        for (const t of await db.list("bank_transactions", { where: (x) => x.entityId === e.id && x.status === "matched" && x.matchedJournalId === p.journalId })) await db.update("bank_transactions", t.id, { status: "unmatched", matchedJournalId: undefined, matchedDocument: undefined });
+        return { reversed: true, company: e.name, payment: p.id, was: "transfer between bank accounts", amount: p.amount, currency: p.currency };
+      }
       const doc = p.invoiceId ? await db.get("invoices", p.invoiceId) : p.billId ? await db.get("bills", p.billId) : null;
       return { reversed: true, company: e.name, payment: p.id, receipt: p.receiptNumber, was: isMoneyMove(p) ? (p.kind === "receipt" ? "deposit" : "expense") : p.invoiceId ? "receipt on an invoice" : "payment of a bill", amount: p.amount, currency: p.currency, document: doc?.number, documentStatus: doc?.status };
     },
@@ -655,6 +580,8 @@ export const BOT_TOOLS: BotTool<never>[] = [
       return { signedOff: true, company: e.name, bankAccount: bank.name, month: r.reconciliation.period, statementBalance: r.reconciliation.statementBalance, booksBalance: r.reconciliation.ledgerBalance, notInBooks: r.reconciliation.unbookedCount, notOnStatement: r.reconciliation.unpresentedCount, signedOffThrough: r.bank.reconciledThrough };
     },
   }),
+  // ----- Payroll, tax filings, fixed assets, transfers (lib/bot-tools-office.ts) -----
+  ...(OFFICE_TOOLS as unknown as BotTool<unknown>[]),
 ] as unknown as BotTool<never>[];
 
 // ---------- Serving them ----------

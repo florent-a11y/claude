@@ -1,4 +1,5 @@
 import { db } from "../db";
+import { todayISO } from "../dates";
 import { postedEntries } from "../posting";
 import type { Entity, PayrollRun, TaxObligation, WithholdingSlip } from "../types";
 import { generateObligations } from "./calendar";
@@ -86,6 +87,25 @@ export async function createSlip(input: NewSlipInput): Promise<WithholdingSlip> 
 /** Payroll runs of a year for the PPh 21 annual true-up table. */
 export async function payrollRunsOfYear(entityId: string, year: number): Promise<PayrollRun[]> {
   return db.list("payroll_runs", { where: (r) => r.entityId === entityId && r.period.startsWith(`${year}-`), orderBy: "period" });
+}
+
+export type ObligationPatch = Partial<Pick<TaxObligation, "status" | "amount" | "ntpn" | "notes" | "assigneeUserId" | "paidAt" | "reportedAt">>;
+
+/**
+ * Updates a row of the compliance calendar. The fields present in `patch` are written (present and undefined: cleared);
+ * the others stay. A status of paid or reported dates the payment today, and reported the filing too, unless a date is
+ * given or already there.
+ */
+export async function updateObligation(id: string, patch: ObligationPatch, today = todayISO()): Promise<TaxObligation> {
+  const current = await db.get("tax_obligations", id);
+  if (!current) throw new Error("Obligation not found");
+  const status = patch.status ?? current.status;
+  return (await db.update("tax_obligations", id, {
+    ...patch,
+    paidAt: patch.paidAt ?? (status === "paid" || status === "reported" ? current.paidAt ?? today : current.paidAt),
+    reportedAt: patch.reportedAt ?? (status === "reported" ? current.reportedAt ?? today : current.reportedAt),
+    updatedAt: new Date().toISOString(),
+  }))!;
 }
 
 export async function obligationsOf(entityId: string, year?: number): Promise<TaxObligation[]> {
