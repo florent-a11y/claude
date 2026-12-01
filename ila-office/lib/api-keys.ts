@@ -22,7 +22,8 @@ export const API_KEY_PREFIX = "ila_";
  * - clients: create a client in the directory, with its contact and, when asked, its set of books;
  * - reconcile: book bank statement lines to accounts and match them to invoices and bills;
  * - admin: all of the above, and the bookkeeping an administrator does: create and post invoices and bills, record
- *   payments, expenses, deposits and journal entries, void or reverse them, and sign a reconciliation off.
+ *   payments, expenses, deposits, transfers and journal entries, void or reverse them, sign a reconciliation off,
+ *   run payroll, keep the tax calendar, withholding slips and VAT register, and keep the fixed asset register.
  * No permission reaches the controls that guard the installation itself: users and their sign-in, API keys, the
  * mailbox connection, deleting a company or its books, imports. Those stay with people.
  */
@@ -33,7 +34,7 @@ export const BOT_SCOPE_LABELS: Record<BotScope, string> = {
   read: "Read everything: clients, books, bank, tax, payroll and the reports of every company",
   clients: "Create clients",
   reconcile: "Do bank reconciliation: book statement lines and match them to invoices and bills",
-  admin: "Work like an administrator: all of the above, plus invoices, bills, payments, expenses, deposits, journal entries, voiding and signing reconciliations off",
+  admin: "Work like an administrator: all of the above, plus invoices, bills, payments, expenses, deposits, transfers, journal entries, voiding, signing reconciliations off, payroll, tax filings and fixed assets",
 };
 const SETTING_PREFIX = "api-key:";
 /** Documents one key may send in any 60 minutes. */

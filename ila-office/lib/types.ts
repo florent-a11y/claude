@@ -740,6 +740,8 @@ export interface PayrollRun {
   status: "draft" | "approved" | "paid";
   journalId?: string;
   approvedByUserId?: string;
+  /** Who approved when it was not a user: the name of the API key (lib/bot-tools-office.ts). */
+  approvedByName?: string;
   approvedAt?: string;
   paidAt?: string;
   createdAt: string;

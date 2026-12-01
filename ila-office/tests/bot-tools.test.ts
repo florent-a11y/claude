@@ -88,7 +88,9 @@ test("a key sees and can call only the tools of its permissions", async () => {
     assert.ok(!names(recKey).includes(need) && !names(readKey).includes(need), `${need} is for an administrator key only`);
   }
   // Nothing that guards the installation is a tool, whatever the key.
-  assert.deepEqual(names(admin).filter((n) => /user|password|key|mail_?settings|delete|import|lock/i.test(n)), []);
+  assert.deepEqual(names(admin).filter((n) => /user|password|key|mail|import|lock|delete_(company|client|books|entity|bank)/i.test(n)), []);
+  // What a key deletes: a draft, or a row it could have added by hand. Never a record of the books.
+  assert.deepEqual(names(admin).filter((n) => /delete|remove/.test(n)), ["delete_payroll_draft", "delete_withholding_slip", "delete_vat_entry", "remove_asset"]);
 
   await assert.rejects(call(readKey, "create_client", { name: "PT Tidak Boleh" }), refusal(403, /may not use create_client/));
   await assert.rejects(call(sendKey, "search_records", { kind: "clients" }), refusal(403, /may not use search_records/));
