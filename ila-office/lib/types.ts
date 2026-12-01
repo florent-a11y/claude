@@ -144,6 +144,11 @@ export interface Contact {
   dateOfBirth?: string;
   source?: string; // referral, website, instagram, partner…
   ownerUserId?: string;
+  /**
+   * Name of the API key that entered this contact (lib/clients.ts). A key held to the address on record does not send
+   * documents to an address a key entered: a person confirms it by saving the contact, which clears this.
+   */
+  addedByApiKey?: string;
   companyIds: string[];
   tags: string[];
   notes?: string;

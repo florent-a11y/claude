@@ -34,6 +34,7 @@ export default async function ContactDetail({ params, searchParams }: { params: 
         {write && <Link href={`/clients/contacts/${id}/edit`} className="btn-primary">Edit</Link>}
       </>}>
       {!client && (sp.error ? <div className="mb-4"><Notice tone="red">{sp.error}</Notice></div> : sp.ok ? <div className="mb-4"><Notice tone="green">{sp.ok}</Notice></div> : null)}
+      {contact.addedByApiKey && <div className="mb-4" data-testid="entered-by-key"><Notice>Entered by {contact.addedByApiKey}. Check the email address, then open Edit and save to confirm it. Until then, a bot held to the address on record does not send documents to it.</Notice></div>}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <div className="min-w-0 space-y-4">
           <Card title="Details">

@@ -55,8 +55,9 @@ export async function updateContact(id: string, fd: FormData) {
   const current = await db.get("contacts", id);
   if (!current) throw new Error("Contact not found");
   const v = read(fd);
-  await db.update("contacts", id, { ...v, lastName: v.lastName ?? "", ownerUserId: v.ownerUserId || undefined, updatedAt: nowISO() });
-  void user;
+  // A contact an API key entered is confirmed by this save: a person has seen its address (lib/bot-api.ts `personEntered`).
+  await db.update("contacts", id, { ...v, lastName: v.lastName ?? "", ownerUserId: v.ownerUserId || undefined, addedByApiKey: undefined, updatedAt: nowISO() });
+  if (current.addedByApiKey) await logActivity({ kind: "system", subject: `Contact confirmed (entered by ${current.addedByApiKey})`, user, contactId: id });
   revalidatePath("/clients/contacts");
   revalidatePath(`/clients/contacts/${id}`);
   redirect(`/clients/contacts/${id}`);

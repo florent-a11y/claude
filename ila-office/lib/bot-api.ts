@@ -7,7 +7,7 @@
  * - A document goes to the customer's address on record (the invoice's email, else the directory contact). Another
  *   address, or CC recipients, need a key created with "may send to any address".
  * - A draft or void invoice is not sent: a bot never posts an invoice by sending it.
- * - The message is ILA's standard wording unless the caller gives one.
+ * - The message is ILA's standard wording; a key that may send to any address may also write its own.
  * - Every send is counted against the key's hourly limit, noted on the document, and logged on the customer's
  *   timeline under the key's label.
  */
@@ -89,6 +89,15 @@ export function botRecipients(key: Key, onRecord: string, asked: { to?: string; 
   return { to, cc };
 }
 
+/**
+ * A key held to the address on record sends only to an address a person put there. One that a key entered itself
+ * (a client it created, lib/clients.ts) would be a recipient of its own choosing, and with it a way for what it has
+ * read to leave by email. A person confirms the address by saving the contact in ILA Office.
+ */
+function personEntered(key: Key, who: { enteredByApiKey?: string }): void {
+  if (!key.anyRecipient && who.enteredByApiKey) throw new BotError(`The address on record for this customer was entered by ${who.enteredByApiKey}, not by a person, so this key does not send to it yet. Someone opens the contact in ILA Office and saves it to confirm the address; or an administrator creates a key that may choose recipients.`, 403);
+}
+
 async function ready(key: Key): Promise<void> {
   if (!(await emailStatus()).configured) throw new BotError("ILA Office has no mailbox connected, so nothing can be sent. An administrator connects one under Settings, Email.", 503);
   try { await countSend(key.id); } catch (e) { if (e instanceof ApiLimitError) throw new BotError(e.message, 429); throw e; }
@@ -99,8 +108,10 @@ async function deliver(input: Parameters<typeof sendEmail>[0]) {
   try { return await sendEmail(input); } catch (e) { throw new BotError(e instanceof Error ? e.message : "The message could not be sent.", 503); }
 }
 
-const messageOf = (given: string | undefined, standard: string) => {
+const messageOf = (key: Key, given: string | undefined, standard: string) => {
   const text = given?.replace(/\r\n?/g, "\n").trim();
+  // A key held to the address on record sends ILA's standard wording only: whatever it has read cannot leave in a message it wrote.
+  if (text && !key.anyRecipient) throw new BotError(`This key sends the standard message only: leave "message" out. An administrator can create a key that may choose recipients and write its own message.`, 403);
   if (text && text.length > 5000) throw new BotError("The message is too long (5,000 characters at most).");
   return text || standard;
 };
@@ -122,8 +133,9 @@ export async function botSendInvoice(key: Key, input: BotSendInput & { invoice: 
   if (invoice.status === "void") throw new BotError(`Invoice ${invoice.number} is void and cannot be sent.`, 409);
   const who = await invoiceRecipient(invoice);
   const { to, cc } = botRecipients(key, who.to, input);
+  personEntered(key, who);
   const draft = invoiceEmailDraft(invoice, entity, { to, greetingName: who.greetingName });
-  const text = messageOf(input.message, draft.text);
+  const text = messageOf(key, input.message, draft.text);
   await ready(key);
   const pdf = await invoicePdf(entity, invoice);
   const sent = await deliver({ to: [to], cc, subject: draft.subject, text, attachments: [{ filename: draft.filename, content: pdf, contentType: "application/pdf" }] });
@@ -167,8 +179,9 @@ export async function botSendReceipt(key: Key, input: BotSendInput & { receipt: 
   const receipt = await loadReceipt(hits[0].entityId, hits[0].id);
   const who = await invoiceRecipient(receipt.invoice);
   const { to, cc } = botRecipients(key, who.to, input);
+  personEntered(key, who);
   const draft = receiptEmailDraft(receiptInput(receipt), { to, greetingName: who.greetingName });
-  const text = messageOf(input.message, draft.text);
+  const text = messageOf(key, input.message, draft.text);
   await ready(key);
   const pdf = await receiptPdf(receipt);
   const number = receipt.payment.receiptNumber!;
