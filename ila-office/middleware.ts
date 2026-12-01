@@ -62,6 +62,8 @@ export async function middleware(req: NextRequest) {
   if (path === "/api/fx/sync" && req.headers.get("authorization")?.startsWith("Bearer ")) return NextResponse.next();
   // Same for the daily run of recurring transactions (app/api/recurring/run verifies the token).
   if (path === "/api/recurring/run" && req.headers.get("authorization")?.startsWith("Bearer ")) return NextResponse.next();
+  // Programs holding an API key (a bot that sends invoices and receipts): every route under /api/bot/ checks the key itself (lib/api-keys.ts).
+  if (path.startsWith("/api/bot/") && req.headers.get("authorization")?.startsWith("Bearer ")) return NextResponse.next();
   // And for the weekly AI visibility run (app/api/visibility/run verifies the token).
   if (path === "/api/visibility/run" && req.method === "GET" && req.headers.get("authorization")?.startsWith("Bearer ")) return NextResponse.next();
   const session = await verify(req.cookies.get(COOKIE)?.value);
