@@ -19,16 +19,19 @@ export interface PostJournalInput {
   draft?: boolean;
 }
 
+/** The books refused: a locked period, lines that do not balance, an entry that cannot be changed. The message is meant to be read. */
+export class PostingError extends Error {}
+
 export async function assertPeriodOpen(entityId: string, date: string): Promise<void> {
   const period = periodOf(date);
   const lock = await db.get("periods", `${entityId}:${period}`);
-  if (lock?.locked) throw new Error(`Period ${period} is locked for this entity.`);
+  if (lock?.locked) throw new PostingError(`Period ${period} is locked for this entity.`);
 }
 
 export async function postJournal(entityId: string, input: PostJournalInput): Promise<JournalEntry> {
   const lines = input.lines.map((l) => ({ ...l, debit: roundMoney(l.debit || 0), credit: roundMoney(l.credit || 0) })).filter((l) => l.debit !== 0 || l.credit !== 0);
   const problem = validateLines(lines);
-  if (problem) throw new Error(problem);
+  if (problem) throw new PostingError(problem);
   await assertPeriodOpen(entityId, input.date);
   const now = new Date().toISOString();
   const entry: JournalEntry = {
@@ -43,7 +46,7 @@ export async function postJournal(entityId: string, input: PostJournalInput): Pr
 /** Voids a posted entry (kept for the audit trail; reports ignore it). */
 export async function voidJournal(entityId: string, id: string): Promise<JournalEntry> {
   const entry = await db.get("journal_entries", id);
-  if (!entry || entry.entityId !== entityId) throw new Error("Journal entry not found");
+  if (!entry || entry.entityId !== entityId) throw new PostingError("Journal entry not found");
   await assertPeriodOpen(entityId, entry.date);
   const updated = await db.update("journal_entries", id, { status: "void", voidedAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
   return updated!;
@@ -109,20 +112,20 @@ function normaliseEditedLines(lines: JournalLine[], previous: JournalLine[]): Jo
  */
 export function applyJournalEdit(entry: JournalEntry, input: JournalEditInput, meta: JournalEditMeta, opts: JournalEditOptions = {}): JournalEntry {
   if (opts.generated) {
-    if (entry.status === "void") throw new Error("Voided entries cannot be edited");
-    if (input.source !== entry.source) throw new Error("A generated entry keeps its source.");
+    if (entry.status === "void") throw new PostingError("Voided entries cannot be edited");
+    if (input.source !== entry.source) throw new PostingError("A generated entry keeps its source.");
   } else {
     const problem = editProblem(entry);
-    if (problem) throw new Error(problem);
+    if (problem) throw new PostingError(problem);
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error("Date is required (YYYY-MM-DD).");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new PostingError("Date is required (YYYY-MM-DD).");
   const memo = (input.memo ?? "").trim();
-  if (!memo) throw new Error("Memo is required.");
-  if (!opts.generated && !EDITABLE_SOURCES.includes(input.source)) throw new Error(`Source "${input.source}" is reserved for generated entries.`);
+  if (!memo) throw new PostingError("Memo is required.");
+  if (!opts.generated && !EDITABLE_SOURCES.includes(input.source)) throw new PostingError(`Source "${input.source}" is reserved for generated entries.`);
   // A rewritten generated entry carries its own details: a payee that was removed must not come back from the old lines.
   const lines = normaliseEditedLines(input.lines, opts.generated ? [] : entry.lines);
   const lineProblem = validateLines(lines);
-  if (lineProblem) throw new Error(lineProblem);
+  if (lineProblem) throw new PostingError(lineProblem);
 
   const { bankCleared, revisions, ...rest } = entry;
   const previous: NonNullable<JournalEntry["revisions"]>[number] = { at: meta.at, date: entry.date, memo: entry.memo, source: entry.source, lines: entry.lines };
@@ -146,10 +149,10 @@ export function applyJournalEdit(entry: JournalEntry, input: JournalEditInput, m
  */
 export async function updateJournal(entityId: string, id: string, input: JournalEditInput, meta: { byUserId?: string; byName?: string; at?: string } = {}, opts: Pick<JournalEditOptions, "generated"> = {}): Promise<JournalEntry> {
   const entry = await db.get("journal_entries", id);
-  if (!entry || entry.entityId !== entityId) throw new Error("Journal entry not found");
+  if (!entry || entry.entityId !== entityId) throw new PostingError("Journal entry not found");
   if (!opts.generated) {
     const problem = editProblem(entry);
-    if (problem) throw new Error(problem);
+    if (problem) throw new PostingError(problem);
   }
   const [accounts, banks] = await Promise.all([db.list("accounts", { where: { entityId } }), db.list("bank_accounts", { where: { entityId } })]);
   const bankAccountIds = new Set([...accounts.filter((a) => a.subtype === "bank" || a.subtype === "cash").map((a) => a.id), ...banks.map((b) => b.accountId)]);
@@ -158,7 +161,7 @@ export async function updateJournal(entityId: string, id: string, input: Journal
   if (next.period !== entry.period) await assertPeriodOpen(entityId, next.date);
   // `bankCleared` is passed explicitly: db.update merges patches, so a missing key would keep the old ticks.
   const updated = await db.update("journal_entries", id, { ...next, bankCleared: next.bankCleared });
-  if (!updated) throw new Error("Journal entry not found");
+  if (!updated) throw new PostingError("Journal entry not found");
   return updated;
 }
 

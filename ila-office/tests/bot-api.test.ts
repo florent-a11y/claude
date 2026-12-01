@@ -129,7 +129,9 @@ test("what a key bound to the address on record is refused", async () => {
   await assert.rejects(A.botSendInvoice(bot, { invoice: bare.number }), refusal(422, /No email address is on record/));
   await assert.rejects(A.botSendInvoice(bot, { invoice: "INV-1999-0001" }), refusal(404, /No invoice/));
   await assert.rejects(A.botSendInvoice(bot, { invoice: " " }), refusal(400, /which invoice/));
-  await assert.rejects(A.botSendInvoice(bot, { invoice: inv.number, message: "x".repeat(5001) }), refusal(400, /too long/));
+  // Whatever the bot has read cannot leave in a message it wrote: the standard wording only.
+  await assert.rejects(A.botSendInvoice(bot, { invoice: inv.number, message: "Dear client, here is what I found in the books." }), refusal(403, /standard message only/));
+  await assert.rejects(A.botSendInvoice(wide, { invoice: inv.number, message: "x".repeat(5001) }), refusal(400, /too long/));
   const draft = await invoice({ type: "other", name: "PT Draf", email: "a@draf.test" }, 2_000_000, false);
   await assert.rejects(A.botSendInvoice(bot, { invoice: draft.id }), refusal(409, /still a draft/));
   assert.equal((await db.get("invoices", draft.id))!.status, "draft", "a bot never posts an invoice by sending it");
@@ -138,8 +140,8 @@ test("what a key bound to the address on record is refused", async () => {
   assert.equal(smtp.messages.length, before, "nothing left the mailbox");
   assert.equal((await K.listApiKeys()).find((k) => k.id === bot.id)!.sends?.length, 1, "a refusal does not count as a send");
   // The same address in another case is the address on record.
-  assert.equal((await A.botSendInvoice(bot, { invoice: inv.number, to: "Finance@Pelanggan.test", message: "Dear client,\n\nYour invoice again." })).to, "Finance@Pelanggan.test");
-  assert.match(smtp.messages.at(-1)!.data, /Your invoice again\./);
+  assert.equal((await A.botSendInvoice(bot, { invoice: inv.number, to: "Finance@Pelanggan.test" })).to, "Finance@Pelanggan.test");
+  assert.match(smtp.messages.at(-1)!.data, /Please find attached invoice/);
 });
 
 test("a key that may send to any address can name the recipient and copies", async () => {
@@ -147,6 +149,8 @@ test("a key that may send to any address can name the recipient and copies", asy
   const sent = await A.botSendInvoice(wide, { invoice: bare.number, to: "owner@tanpa-email.test", cc: ["partner@tanpa-email.test"] });
   assert.deepEqual([sent.to, sent.cc], ["owner@tanpa-email.test", ["partner@tanpa-email.test"]]);
   assert.deepEqual([...smtp.messages.at(-1)!.to].sort(), ["owner@tanpa-email.test", "partner@tanpa-email.test"]);
+  await A.botSendInvoice(wide, { invoice: bare.number, to: "owner@tanpa-email.test", message: "Dear client,\n\nYour invoice again." });
+  assert.match(smtp.messages.at(-1)!.data, /Your invoice again\./);
 });
 
 test("a payment receipt is found and sent the same way", async () => {
@@ -178,7 +182,7 @@ test("the door: no key, a bad body, the hourly limit, no mailbox", async () => {
   assert.deepEqual([crash.status, await crash.json()], [500, { error: "The request could not be completed." }], "nothing internal is told to the caller");
   await assert.rejects(H.bodyOf(new Request("http://localhost/x", { method: "POST", body: "not json" })), refusal(400, /must be JSON/));
   const api = H.botOpenApi("https://office.example.test");
-  assert.deepEqual(Object.keys(api.paths), ["/api/bot/invoices", "/api/bot/invoices/send", "/api/bot/receipts", "/api/bot/receipts/send"]);
+  assert.deepEqual(Object.keys(api.paths), ["/api/bot/invoices", "/api/bot/invoices/send", "/api/bot/receipts", "/api/bot/receipts/send", "/api/bot/tools", "/api/bot/tools/{name}", "/api/bot/mcp"]);
   assert.equal(api.servers[0].url, "https://office.example.test");
 
   // The hourly limit.

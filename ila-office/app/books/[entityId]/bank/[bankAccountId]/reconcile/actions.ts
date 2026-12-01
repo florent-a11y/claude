@@ -2,9 +2,8 @@
 import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { periodLabel } from "@/lib/dates";
-import { buildReconciliation } from "@/lib/reconciliation";
+import { signOffReconciliation } from "@/lib/reconciliation-services";
 import { str } from "@/lib/util";
-import type { BankReconciliation } from "@/lib/types";
 import { act, requireEntity, withFlash } from "../../../shared";
 
 const here = (entityId: string, bankAccountId: string, period: string) => `/books/${entityId}/bank/${bankAccountId}/reconcile?period=${period}`;
@@ -37,20 +36,8 @@ export async function signOff(entityId: string, bankAccountId: string, fd: FormD
   return act(entityId, async () => {
     const user = await requirePermission("books:write");
     await requireEntity(entityId);
-    const bank = await loadBank(entityId, bankAccountId);
-    if (!/^\d{4}-\d{2}$/.test(period)) throw new Error("Pick a month.");
     const manual = str(fd, "statementBalance");
-    const statementBalance = manual === undefined ? undefined : Number(manual.replace(/[^0-9.-]/g, ""));
-    const [transactions, entries] = await Promise.all([db.list("bank_transactions", { where: { bankAccountId } }), db.list("journal_entries", { where: { entityId, status: "posted" } })]);
-    const r = buildReconciliation({ bank, transactions, entries, period, statementBalance });
-    if (r.statementBalance === null) throw new Error("Enter the closing balance shown on the bank statement first.");
-    if (!r.balanced) throw new Error("Not balanced yet: book or exclude the statement lines, and tick the ledger entries that appear on the statement.");
-    const rec: BankReconciliation = {
-      period, endDate: r.endDate, statementBalance: r.statementBalance, ledgerBalance: r.ledgerBalance, difference: r.difference ?? 0,
-      unbookedCount: r.unbookedStatement.length, unpresentedCount: r.unpresentedLedger.length, note: str(fd, "note"), at: new Date().toISOString(), byUserId: user.id, byName: user.name,
-    };
-    const list = (bank.reconciliations ?? []).filter((x) => x.period !== period).concat(rec).sort((a, b) => a.period.localeCompare(b.period));
-    await db.update("bank_accounts", bankAccountId, { reconciliations: list, reconciledThrough: list[list.length - 1].endDate });
+    await signOffReconciliation(entityId, bankAccountId, { period, statementBalance: manual === undefined ? undefined : Number(manual.replace(/[^0-9.-]/g, "")), note: str(fd, "note") }, { id: user.id, name: user.name });
     return withFlash(back, `${periodLabel(period)} reconciled and signed off.`);
   }, back);
 }

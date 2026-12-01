@@ -7,7 +7,7 @@ import type { NewKeyState } from "./actions";
  * not stored by the browser, and gone when the page is left. The component stays mounted while the list of keys
  * below refreshes, so the key does not vanish before it is copied.
  */
-export function NewKeyForm({ action }: { action: (prev: NewKeyState, fd: FormData) => Promise<NewKeyState> }) {
+export function NewKeyForm({ action, scopes }: { action: (prev: NewKeyState, fd: FormData) => Promise<NewKeyState>; scopes: Array<{ value: string; label: string; hint?: string }> }) {
   const [state, submit, pending] = useActionState(action, {});
   const [copied, setCopied] = useState(false);
   return (
@@ -15,10 +15,19 @@ export function NewKeyForm({ action }: { action: (prev: NewKeyState, fd: FormDat
       <form action={submit} className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
         <label className="block"><span className="label">Name of the key</span><input name="label" required maxLength={60} className="input" placeholder="Grok bot" /></label>
         <button type="submit" className="btn-primary" disabled={pending}>{pending ? "Creating…" : "Create key"}</button>
-        <label className="flex items-start gap-2 text-sm md:col-span-2">
-          <input type="checkbox" name="anyRecipient" className="checkbox mt-0.5" />
-          <span>May send to any address and add CC recipients<span className="block text-xs text-ink-500">Left unticked, the key can only send a document to the email address on record for that customer. Keep it unticked for an assistant that takes instructions from messages.</span></span>
-        </label>
+        <fieldset className="space-y-2 text-sm md:col-span-2">
+          <legend className="label">What this key may do</legend>
+          {scopes.map((x) => (
+            <label key={x.value} className="flex items-start gap-2">
+              <input type="checkbox" name="scope" value={x.value} defaultChecked={x.value === "send"} className="checkbox mt-0.5" />
+              <span>{x.label}{x.hint && <span className="block text-xs text-ink-500">{x.hint}</span>}</span>
+            </label>
+          ))}
+          <label className="flex items-start gap-2 border-t border-slate-100 pt-2">
+            <input type="checkbox" name="anyRecipient" className="checkbox mt-0.5" />
+            <span>When sending: may choose the recipient, add CC and write its own message<span className="block text-xs text-ink-500">Left unticked, the key sends ILA's standard message to the email address on record for that customer, and nothing else. Keep it unticked for an assistant that reads the records: what it reads can then never leave in an email it wrote.</span></span>
+          </label>
+        </fieldset>
       </form>
       {state.error && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" data-testid="form-error">{state.error}</p>}
       {state.key && (
@@ -28,7 +37,7 @@ export function NewKeyForm({ action }: { action: (prev: NewKeyState, fd: FormDat
             <code className="break-all rounded bg-white px-2 py-1 font-mono text-xs" data-testid="new-key-value">{state.key}</code>
             <button type="button" className="btn-secondary !px-2 !py-1 text-xs" onClick={async () => { await navigator.clipboard.writeText(state.key!); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button>
           </p>
-          <p className="text-xs text-amber-900">Give it to the bot as its secret, never in a chat or an email. {state.anyRecipient ? "This key may send to any address." : "This key sends to the customer's address on record only."} If it is lost or exposed, revoke it below and create another.</p>
+          <p className="text-xs text-amber-900">Give it to the bot as its secret, never in a chat or an email. It may: {(state.scopes ?? []).join(", ")}{state.scopes?.includes("send") ? (state.anyRecipient ? ", to any address with its own message" : ", to the customer's address on record only") : ""}. If it is lost or exposed, revoke it below and create another.</p>
         </div>
       )}
     </div>

@@ -1,11 +1,11 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { requirePermission } from "@/lib/auth";
-import { createApiKey, revokeApiKey } from "@/lib/api-keys";
+import { BOT_SCOPES, createApiKey, revokeApiKey, type BotScope } from "@/lib/api-keys";
 import { db } from "@/lib/db";
 import { bool, str } from "@/lib/util";
 
-export interface NewKeyState { key?: string; label?: string; anyRecipient?: boolean; error?: string }
+export interface NewKeyState { key?: string; label?: string; anyRecipient?: boolean; scopes?: BotScope[]; error?: string }
 
 /** A key's creation and its revocation are written on the timeline (settings themselves are not in the audit trail). */
 async function note(subject: string, user: { id: string; name: string }): Promise<void> {
@@ -16,10 +16,11 @@ async function note(subject: string, user: { id: string; name: string }): Promis
 export async function createApiKeyAction(_prev: NewKeyState, fd: FormData): Promise<NewKeyState> {
   const user = await requirePermission("admin");
   try {
-    const { key, record } = await createApiKey({ label: str(fd, "label") ?? "", anyRecipient: bool(fd, "anyRecipient") }, { name: user.name });
-    await note(`API key created: ${record.label}${record.anyRecipient ? " (may send to any address)" : ""}`, user);
+    const scopes = BOT_SCOPES.filter((x) => fd.getAll("scope").includes(x));
+    const { key, record } = await createApiKey({ label: str(fd, "label") ?? "", anyRecipient: bool(fd, "anyRecipient"), scopes }, { name: user.name });
+    await note(`API key created: ${record.label} (may: ${(record.scopes ?? []).join(", ")}${record.anyRecipient ? "; any recipient and own message" : ""})`, user);
     revalidatePath("/settings/api");
-    return { key, label: record.label, anyRecipient: record.anyRecipient };
+    return { key, label: record.label, anyRecipient: record.anyRecipient, scopes: record.scopes };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }

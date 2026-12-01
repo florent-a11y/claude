@@ -14,6 +14,27 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
 
 export const API_KEY_PREFIX = "ila_";
+
+/**
+ * What a key may do, chosen when it is created:
+ * - send: find invoices and payment receipts and email them to the client;
+ * - read: read the records and the reports of every company (never users, settings or anything secret);
+ * - clients: create a client in the directory, with its contact and, when asked, its set of books;
+ * - reconcile: book bank statement lines to accounts and match them to invoices and bills;
+ * - admin: all of the above, and the bookkeeping an administrator does: create and post invoices and bills, record
+ *   payments, expenses, deposits and journal entries, void or reverse them, and sign a reconciliation off.
+ * No permission reaches the controls that guard the installation itself: users and their sign-in, API keys, the
+ * mailbox connection, deleting a company or its books, imports. Those stay with people.
+ */
+export const BOT_SCOPES = ["send", "read", "clients", "reconcile", "admin"] as const;
+export type BotScope = (typeof BOT_SCOPES)[number];
+export const BOT_SCOPE_LABELS: Record<BotScope, string> = {
+  send: "Send invoices and payment receipts to clients",
+  read: "Read everything: clients, books, bank, tax, payroll and the reports of every company",
+  clients: "Create clients",
+  reconcile: "Do bank reconciliation: book statement lines and match them to invoices and bills",
+  admin: "Work like an administrator: all of the above, plus invoices, bills, payments, expenses, deposits, journal entries, voiding and signing reconciliations off",
+};
 const SETTING_PREFIX = "api-key:";
 /** Documents one key may send in any 60 minutes. */
 export const SEND_LIMIT_PER_HOUR = 60;
@@ -22,11 +43,22 @@ export interface ApiKey {
   id: string; label: string;
   /** SHA-256 of the key. */ hash: string;
   /** The last four characters, to tell keys apart in the list. */ hint: string;
-  /** May send to addresses other than the customer's address on record, and add CC recipients. */ anyRecipient: boolean;
+  /** May send to addresses other than the customer's address on record, add CC recipients, and write its own message. */ anyRecipient: boolean;
+  /** What the key may do. A key made before permissions existed sends documents only. */ scopes?: BotScope[];
   createdAt: string; createdByName?: string; lastUsedAt?: string; revokedAt?: string; revokedByName?: string;
   /** When it last sent documents (within the hour), for the limit. */ sends?: string[];
+  /** When it last changed something (within the hour), for the limit. */ writes?: string[];
 }
-export type ApiKeyView = Omit<ApiKey, "hash" | "sends"> & { sentLastHour: number };
+
+/** Changes (clients created, lines booked or matched) one key may make in any 60 minutes. */
+export const WRITE_LIMIT_PER_HOUR = 300;
+
+export function scopesOf(k: Pick<ApiKey, "scopes">): BotScope[] {
+  if (k.scopes?.includes("admin")) return [...BOT_SCOPES];
+  return k.scopes?.length ? BOT_SCOPES.filter((s) => k.scopes!.includes(s)) : ["send"];
+}
+export const hasScope = (k: Pick<ApiKey, "scopes">, scope: BotScope) => scopesOf(k).includes(scope);
+export type ApiKeyView = Omit<ApiKey, "hash" | "sends" | "writes" | "scopes"> & { sentLastHour: number; changedLastHour: number; scopes: BotScope[] };
 
 export class ApiLimitError extends Error {}
 
@@ -47,8 +79,8 @@ export async function listApiKeys(): Promise<ApiKey[]> {
 const withinHour = (sends: string[] | undefined, now: number) => (sends ?? []).filter((t) => now - Date.parse(t) < 3_600_000);
 
 export function viewOfKey(k: ApiKey, now = Date.now()): ApiKeyView {
-  const { hash: _hash, sends, ...view } = k;
-  return { ...view, sentLastHour: withinHour(sends, now).length };
+  const { hash: _hash, sends, writes, scopes: _scopes, ...view } = k;
+  return { ...view, scopes: scopesOf(k), sentLastHour: withinHour(sends, now).length, changedLastHour: withinHour(writes, now).length };
 }
 
 async function store(k: ApiKey): Promise<void> {
@@ -56,11 +88,15 @@ async function store(k: ApiKey): Promise<void> {
 }
 
 /** Creates a key. The clear key is returned here and nowhere else, ever. */
-export async function createApiKey(input: { label: string; anyRecipient?: boolean }, by?: { name?: string }): Promise<{ key: string; record: ApiKey }> {
+export async function createApiKey(input: { label: string; anyRecipient?: boolean; scopes?: BotScope[] }, by?: { name?: string }): Promise<{ key: string; record: ApiKey }> {
   const label = input.label.replace(/[\r\n]+/g, " ").trim().slice(0, 60);
   if (!label) throw new Error("Give the key a name, for example the bot that will use it.");
   const key = `${API_KEY_PREFIX}${randomBytes(24).toString("base64url")}`;
-  const record: ApiKey = { id: db.newId(), label, hash: hashApiKey(key), hint: key.slice(-4), anyRecipient: Boolean(input.anyRecipient), createdAt: new Date().toISOString(), createdByName: by?.name };
+  const asked = input.scopes ?? ["send"];
+  // "admin" is every permission: stored spelled out, so the list of keys says what the key can do.
+  const scopes = asked.includes("admin") ? [...BOT_SCOPES] : BOT_SCOPES.filter((x) => asked.includes(x));
+  if (scopes.length === 0) throw new Error("Choose at least one thing the key may do.");
+  const record: ApiKey = { id: db.newId(), label, hash: hashApiKey(key), hint: key.slice(-4), anyRecipient: Boolean(input.anyRecipient) && scopes.includes("send"), scopes, createdAt: new Date().toISOString(), createdByName: by?.name };
   await store(record);
   return { key, record };
 }
@@ -99,4 +135,13 @@ export async function countSend(id: string, now = Date.now()): Promise<void> {
   const recent = withinHour(k.sends, now);
   if (recent.length >= SEND_LIMIT_PER_HOUR) throw new ApiLimitError(`This key has sent ${SEND_LIMIT_PER_HOUR} documents in the last hour, which is its limit. Try again later.`);
   await store({ ...k, sends: [...recent, new Date(now).toISOString()], lastUsedAt: new Date(now).toISOString() });
+}
+
+/** Counts one change made by the key; throws when the key has made its share for the hour. */
+export async function countWrite(id: string, now = Date.now()): Promise<void> {
+  const k = (await listApiKeys()).find((x) => x.id === id);
+  if (!k || k.revokedAt) throw new ApiLimitError("This key no longer works.");
+  const recent = withinHour(k.writes, now);
+  if (recent.length >= WRITE_LIMIT_PER_HOUR) throw new ApiLimitError(`This key has made ${WRITE_LIMIT_PER_HOUR} changes in the last hour, which is its limit. Try again later.`);
+  await store({ ...k, writes: [...recent, new Date(now).toISOString()], lastUsedAt: new Date(now).toISOString() });
 }
