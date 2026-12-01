@@ -3,11 +3,12 @@ import { notFound } from "next/navigation";
 import { requireUser, can } from "@/lib/auth";
 import { BooksError } from "@/lib/books";
 import { fmtDateTime } from "@/lib/dates";
-import { emailConfigured, mailtoLink } from "@/lib/email";
+import { emailStatus, mailtoLink } from "@/lib/email";
+import { MailNotConnected } from "@/components/MailNotConnected";
 import { invoiceLogoUrl } from "@/lib/invoice-settings-services";
 import { receiptDocument, receiptEmailDraft } from "@/lib/receipt";
 import { loadReceipt, receiptInput, type LoadedReceipt } from "@/lib/receipt-services";
-import { Card, Field, Notice } from "@/components/ui";
+import { Card, Field } from "@/components/ui";
 import { PrintButton, SubmitButton } from "@/components/client";
 import { InvoiceDocument } from "@/components/InvoiceDocument";
 import { ErrorNotice, base, first, requireEntity, type Search } from "../../../../shared";
@@ -34,7 +35,8 @@ export default async function ReceiptPage({ params, searchParams }: { params: Pr
   const doc = receiptDocument(input);
   const draft = receiptEmailDraft(input, await invoiceRecipient(invoice));
   const writable = can(user, "books:write");
-  const configured = emailConfigured();
+  const mail = await emailStatus();
+  const configured = mail.configured;
   const b = base(entityId);
   const pdfHref = `/api/books/${entityId}/invoices/${invoice.id}/receipts/${payment.id}/pdf`;
   return (
@@ -52,21 +54,15 @@ export default async function ReceiptPage({ params, searchParams }: { params: Pr
       <div className="no-print">
         <Card title={payment.receiptSentAt ? "Send the receipt again" : "Send receipt to client"} actions={<a href={pdfHref} className="text-xs text-brand-600 underline" target="_blank" rel="noopener">Download PDF</a>}>
           {payment.receiptSentAt && <p className="mb-2 text-xs text-ink-500">Last sent {fmtDateTime(payment.receiptSentAt)}{payment.receiptSentTo ? ` to ${payment.receiptSentTo}` : ""}.</p>}
-          {!configured && (
-            <div className="mb-3">
-              <Notice tone="amber">
-                Email sending is not configured on this installation (set <code>RESEND_API_KEY</code> and <code>EMAIL_FROM</code>).
-                Use <a className="underline" href={mailtoLink(draft.to, draft.subject, draft.text)}>Open in Mail</a> to get the message prefilled, and attach the <a className="underline" href={pdfHref} target="_blank" rel="noopener">PDF</a>.
-              </Notice>
-            </div>
-          )}
+          {!configured && <MailNotConnected mailto={mailtoLink(draft.to, draft.subject, draft.text)} pdfHref={pdfHref} />}
+          {configured && <p className="mb-2 text-xs text-ink-500">Sent from {mail.from}.</p>}
           {writable ? (
             <form action={sendReceiptAction.bind(null, entityId, invoice.id, payment.id)} className="space-y-3">
               <Field label="To"><input name="to" type="email" defaultValue={draft.to} required className="input" placeholder="client@example.com" /></Field>
               <Field label="CC (optional, comma-separated)"><input name="cc" defaultValue="" className="input" /></Field>
               <Field label="Subject"><input name="subject" defaultValue={draft.subject} required className="input" /></Field>
               <Field label="Message"><textarea name="message" defaultValue={draft.text} rows={8} className="input font-mono text-xs" /></Field>
-              <SubmitButton pendingText="Sending…" className={configured ? "btn-primary" : "btn-secondary"}>{configured ? `Send email with ${draft.filename}` : "Mark as sent (no email service)"}</SubmitButton>
+              <SubmitButton pendingText="Sending…" className={configured ? "btn-primary" : "btn-secondary"}>{configured ? `Send email with ${draft.filename}` : "Mark as sent (email not connected)"}</SubmitButton>
             </form>
           ) : <p className="text-xs text-ink-500">Sending needs the accountant or admin role. <a href={pdfHref} className="text-brand-600 underline" target="_blank" rel="noopener">Download the PDF</a> instead.</p>}
         </Card>
