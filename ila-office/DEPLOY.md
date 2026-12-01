@@ -40,7 +40,7 @@ and a Vercel account; both sign up with GitHub.
      | `TWO_FACTOR_KEY` | another long random string, made the same way; seals the two-step sign-in secrets (see §7b) |
      | `SUPABASE_URL` | the Project URL from step 1 |
      | `SUPABASE_SERVICE_ROLE_KEY` | the service_role key from step 1 |
-     | `RESEND_API_KEY` | optional, for the *Send to client* button on invoices (see §6) |
+     | `RESEND_API_KEY` | optional: only when mail is not sent through a mailbox connected under Settings → Email (see §6) |
      | `EMAIL_FROM` | optional, e.g. `PT ILA Global Consulting <invoices@ilaglobalconsulting.com>` |
      | `EMAIL_REPLY_TO` | optional, e.g. `florent@ilaglobalconsulting.com` |
 
@@ -87,6 +87,8 @@ dashboard (upcoming filings, cash position), its books, tax calendar and bank re
   in Vercel → Settings → Environment Variables, then redeploy. Until then the Send button opens your mail app
   with the PDF to attach.
 - **Updates**: every change merged into `main` redeploys automatically; the team just reloads.
+
+  **Preferred: the team's own mailbox.** No variable is needed. An administrator opens Settings → Email, chooses Google Workspace / Gmail, enters the mailbox and an app password of that mailbox (Google Account → Security → 2-Step Verification → App passwords) and presses Connect; the sign-in is checked before anything is stored, and the password is kept encrypted under `TWO_FACTOR_KEY`. Once a mailbox is connected it is used instead of Resend.
 
 ## 7. Plans, cost and safety
 

@@ -4,7 +4,7 @@ import { requirePermission } from "@/lib/auth";
 import { createInvoice, updateInvoice, postInvoice, recordReceipt, voidInvoice, voidPayment, type InvoiceInput } from "@/lib/books";
 import { num, str, rateOf } from "@/lib/util";
 import { db } from "@/lib/db";
-import { emailConfigured, defaultBcc, sendEmail } from "@/lib/email";
+import { emailStatus, sendEmail, splitAddresses } from "@/lib/email";
 import { invoicePdf } from "@/lib/invoice-settings-services";
 import { loadReceipt, receiptPdf } from "@/lib/receipt-services";
 import { act, base } from "../shared";
@@ -115,13 +115,13 @@ export async function sendInvoiceAction(entityId: string, invoiceId: string, fd:
     if (invoice.status === "draft") invoice = await postInvoice(entityId, invoiceId, user.id);
     const now = new Date().toISOString();
     let note: string;
-    if (emailConfigured()) {
+    if ((await emailStatus()).configured) {
       const pdf = await invoicePdf(entity, invoice);
-      const cc = (v.cc ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-      await sendEmail({ to: [v.to], cc, bcc: defaultBcc(), subject: v.subject, text: v.message, attachments: [{ filename: `${invoice.number}.pdf`, content: pdf, contentType: "application/pdf" }] });
+      const cc = splitAddresses(v.cc);
+      await sendEmail({ to: [v.to], cc, subject: v.subject, text: v.message, attachments: [{ filename: `${invoice.number}.pdf`, content: pdf, contentType: "application/pdf" }] });
       note = `${invoice.number} emailed to ${v.to}${cc.length ? ` (cc ${cc.join(", ")})` : ""} with the PDF attached`;
     } else {
-      note = `${invoice.number} marked as sent to ${v.to} (no email service configured; send the PDF manually)`;
+      note = `${invoice.number} marked as sent to ${v.to} (email is not connected; send the PDF manually)`;
     }
     await db.update("invoices", invoiceId, { sentAt: now, updatedAt: now });
     await db.insert("activities", {
@@ -147,13 +147,13 @@ export async function sendReceiptAction(entityId: string, invoiceId: string, pay
     const number = receipt.payment.receiptNumber!;
     const now = new Date().toISOString();
     let note: string;
-    if (emailConfigured()) {
+    if ((await emailStatus()).configured) {
       const pdf = await receiptPdf(receipt);
-      const cc = (v.cc ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-      await sendEmail({ to: [v.to], cc, bcc: defaultBcc(), subject: v.subject, text: v.message, attachments: [{ filename: `${number}.pdf`, content: pdf, contentType: "application/pdf" }] });
+      const cc = splitAddresses(v.cc);
+      await sendEmail({ to: [v.to], cc, subject: v.subject, text: v.message, attachments: [{ filename: `${number}.pdf`, content: pdf, contentType: "application/pdf" }] });
       note = `Receipt ${number} emailed to ${v.to}${cc.length ? ` (cc ${cc.join(", ")})` : ""} with the PDF attached`;
     } else {
-      note = `Receipt ${number} marked as sent to ${v.to} (no email service configured; send the PDF manually)`;
+      note = `Receipt ${number} marked as sent to ${v.to} (email is not connected; send the PDF manually)`;
     }
     await db.update("payments", paymentId, { receiptSentAt: now, receiptSentTo: v.to });
     const customer = receipt.invoice.customer;

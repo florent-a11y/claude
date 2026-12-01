@@ -7,7 +7,7 @@ const CLIENTS: Item[] = [
   { href: "/clients/companies", label: "Client companies" }, { href: "/clients/contacts", label: "Contacts" },
   { href: "/clients/vendors", label: "Vendors" }, { href: "/clients/services", label: "Price list" },
 ];
-const SETTINGS: Item[] = [{ href: "/settings/entities", label: "Entities (books)" }, { href: "/settings/users", label: "Users" }, { href: "/settings/import", label: "Import data" }, { href: "/settings/audit", label: "Audit log" }];
+const SETTINGS: Item[] = [{ href: "/settings/entities", label: "Entities (books)" }, { href: "/settings/users", label: "Users" }, { href: "/settings/import", label: "Import data" }, { href: "/settings/email", label: "Email" }, { href: "/settings/audit", label: "Audit log" }];
 /** Settings pages shown to admins only. */
 const ADMIN_ONLY = ["/settings/users", "/settings/audit"];
 
